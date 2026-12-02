@@ -5,7 +5,8 @@ function resolveServerUrl() {
   if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
     return "http://127.0.0.1:8787";
   }
-  return "";
+
+  return window.location.origin;
 }
 
 export class OnlineGameSession {
