@@ -5,7 +5,7 @@ import { MapGenerator } from "./MapGenerator.js";
 import { getValidNeighbors } from "../utils/hexUtils.js";
 
 export class GameController {
-  constructor() {
+  constructor({ resolveBattlesImmediately = false } = {}) {
     this.players = [];
     this.territories = [];
     this.hexGrid = [];
@@ -23,6 +23,7 @@ export class GameController {
     this.onStateChange = null;
     this.onBattleStart = null;
     this.onBattleEnd = null;
+    this.resolveBattlesImmediately = resolveBattlesImmediately;
   }
 
   startGame(numPlayers, rules, playerNames = []) {
@@ -58,17 +59,29 @@ export class GameController {
    * 隣接キャッシュを初期化
    */
   _initAdjacencyCache() {
-    this._adjacencyCache = new Map();
-    for (let i = 0; i < this.territories.length; i++) {
-      for (let j = i + 1; j < this.territories.length; j++) {
-        const t1 = this.territories[i];
-        const t2 = this.territories[j];
-        const key = `${t1.id}-${t2.id}`;
-        const result = this.areAdjacent(t1, t2);
-        this._adjacencyCache.set(key, result);
-        this._adjacencyCache.set(`${t2.id}-${t1.id}`, result);
+    const adjacencyCache = new Map();
+    for (const territory of this.territories) {
+      for (const hex of territory.hexes) {
+        for (const neighbor of getValidNeighbors(hex.c, hex.r)) {
+          const neighborId = this.hexGrid[neighbor.col][neighbor.row]?.territoryId;
+          if (neighborId === null || neighborId === territory.id) continue;
+          adjacencyCache.set(`${territory.id}-${neighborId}`, true);
+          adjacencyCache.set(`${neighborId}-${territory.id}`, true);
+        }
       }
     }
+    for (let first = 0; first < this.territories.length; first++) {
+      for (let second = first + 1; second < this.territories.length; second++) {
+        const firstId = this.territories[first].id;
+        const secondId = this.territories[second].id;
+        const key = `${firstId}-${secondId}`;
+        if (!adjacencyCache.has(key)) {
+          adjacencyCache.set(key, false);
+          adjacencyCache.set(`${secondId}-${firstId}`, false);
+        }
+      }
+    }
+    this._adjacencyCache = adjacencyCache;
   }
 
   distributeTerritoriesAndDice(dicePerPlayer) {
@@ -212,6 +225,10 @@ export class GameController {
   }
 
   areAdjacent(t1, t2) {
+    const key = `${t1.id}-${t2.id}`;
+    if (this._adjacencyCache?.has(key)) {
+      return this._adjacencyCache.get(key);
+    }
     return t1.hexes.some((h1) =>
       getValidNeighbors(h1.c, h1.r).some(
         (nc) => this.hexGrid[nc.col][nc.row].territoryId === t2.id,
@@ -229,6 +246,11 @@ export class GameController {
         this.players[source.owner],
         this.players[target.owner],
       );
+    }
+
+    if (this.resolveBattlesImmediately) {
+      this.resolveBattle(source, target);
+      return;
     }
 
     setTimeout(
@@ -276,11 +298,18 @@ export class GameController {
       });
     }
 
-    setTimeout(() => {
+    const finishBattle = () => {
       this.phase = "playing";
       this.checkWinCondition();
       this.notifyStateChange();
-    }, UI_CONFIG.battleResultDisplayMs);
+    };
+
+    if (this.resolveBattlesImmediately) {
+      finishBattle();
+      return;
+    }
+
+    setTimeout(finishBattle, UI_CONFIG.battleResultDisplayMs);
   }
 
   endTurn() {

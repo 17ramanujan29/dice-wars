@@ -1,104 +1,273 @@
-import { PeerNetwork } from "../network/PeerNetwork.js";
+function resolveServerUrl() {
+  const configuredUrl = import.meta.env.VITE_GAME_SERVER_URL?.trim();
+  if (configuredUrl) return configuredUrl.replace(/\/+$/, "");
+
+  if (["localhost", "127.0.0.1"].includes(window.location.hostname)) {
+    return "http://127.0.0.1:8787";
+  }
+  return "";
+}
 
 export class OnlineGameSession {
   constructor(game) {
     this.game = game;
-    this.network = new PeerNetwork();
+    this.serverUrl = resolveServerUrl();
     this.role = null;
     this.localPlayerId = null;
     this.roomId = "";
+    this.token = "";
     this.players = [];
     this.rules = {};
     this.gameStarted = false;
     this.ended = true;
+    this.socket = null;
+    this.reconnectAttempts = 0;
+    this.reconnectTimer = null;
     this.onLobbyChange = null;
     this.onGameStart = null;
     this.onBattleStart = null;
     this.onBattleEnd = null;
     this.onSessionEnd = null;
     this.onError = null;
+  }
 
-    this.network.onMessage = (message, peerId) =>
-      this.handleMessage(message, peerId);
-    this.network.onConnectionClosed = () =>
-      this.end("接続が切断されたため、オンラインゲームを終了しました。");
-    this.network.onError = (error) =>
-      this.fail(error.message || "PeerJS接続に失敗しました。");
+  async listRooms() {
+    const response = await this.request("/api/rooms");
+    if (!Array.isArray(response.rooms)) {
+      throw new Error("部屋一覧の応答形式が正しくありません。");
+    }
+    return response.rooms;
   }
 
   async createRoom(name) {
-    this.ended = false;
-    this.gameStarted = false;
-    this.role = "host";
-    this.players = [{ id: 0, name: name || "Player 1" }];
-    this.localPlayerId = 0;
-    this.roomId = await this.network.createHost();
-    this.players[0].peerId = this.network.peer.id;
-    this.emitLobby();
+    const result = await this.request("/api/rooms", {
+      method: "POST",
+      body: { name },
+    });
+    await this.startSession(result, "host");
   }
 
   async joinRoom(roomId, name) {
+    const result = await this.request(
+      `/api/rooms/${encodeURIComponent(roomId.trim().toUpperCase())}/join`,
+      { method: "POST", body: { name } },
+    );
+    await this.startSession(result, "player");
+  }
+
+  async spectateRoom(roomId) {
+    const result = await this.request(
+      `/api/rooms/${encodeURIComponent(roomId)}/spectate`,
+      { method: "POST", body: {} },
+    );
+    await this.startSession(result, "spectator");
+  }
+
+  async startSession(result, expectedRole) {
+    if (!result.roomId || !result.token) {
+      throw new Error("サーバーからルーム認証情報を取得できませんでした。");
+    }
     this.ended = false;
     this.gameStarted = false;
-    this.role = "guest";
-    this.localPlayerId = null;
+    this.role = expectedRole;
+    this.localPlayerId =
+      expectedRole === "host" ? 0 : (result.playerId ?? null);
+    this.roomId = result.roomId;
+    this.token = result.token;
+    this.players = result.players || [];
+    this.rules = {};
+    this.reconnectAttempts = 0;
+
     try {
-      await this.network.joinHost(roomId.trim());
-      this.network.send({ type: "join-request", name: name || "Player" });
+      await this.connectSocket();
     } catch (error) {
-      this.network.close();
       this.ended = true;
-      this.role = null;
+      this.token = "";
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.socket?.close();
+      this.socket = null;
       throw error;
     }
   }
 
+  async request(path, { method = "GET", body } = {}) {
+    if (!this.serverUrl) {
+      throw new Error(
+        "対戦サーバーURLが未設定です。VITE_GAME_SERVER_URLを設定してください。",
+      );
+    }
+
+    let response;
+    try {
+      response = await fetch(`${this.serverUrl}${path}`, {
+        method,
+        headers: body === undefined ? {} : { "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new Error(
+        "対戦サーバーに接続できません。サーバーが起動しているか確認してください。",
+      );
+    }
+
+    let result;
+    try {
+      result = await response.json();
+    } catch {
+      throw new Error("対戦サーバーから正しい応答を受け取れませんでした。");
+    }
+    if (!response.ok) {
+      const error = new Error(result.error || "サーバー要求に失敗しました。");
+      error.status = response.status;
+      throw error;
+    }
+    return result;
+  }
+
+  connectSocket() {
+    if (!this.serverUrl) {
+      return Promise.reject(
+        new Error("対戦サーバーURLが未設定です。VITE_GAME_SERVER_URLを設定してください。"),
+      );
+    }
+    const wsUrl = new URL(this.serverUrl);
+    wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+    wsUrl.pathname = `/api/rooms/${encodeURIComponent(this.roomId)}/ws`;
+
+    return new Promise((resolve, reject) => {
+      let authenticated = false;
+      const socket = new WebSocket(wsUrl);
+      this.socket = socket;
+      const timeout = window.setTimeout(() => {
+        if (authenticated) return;
+        reject(new Error("対戦サーバーへの接続がタイムアウトしました。"));
+        socket.close();
+      }, 10000);
+
+      socket.addEventListener("open", () => {
+        socket.send(
+          JSON.stringify({ type: "authenticate", token: this.token }),
+        );
+      });
+      socket.addEventListener("message", (event) => {
+        let message;
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          this.onError?.("サーバーから不正なメッセージを受信しました。");
+          return;
+        }
+        if (message.type === "error" && !authenticated) {
+          window.clearTimeout(timeout);
+          reject(new Error(message.message || "認証に失敗しました。"));
+          socket.close();
+        }
+        if (message.type === "session" && !authenticated) {
+          authenticated = true;
+          window.clearTimeout(timeout);
+          this.reconnectAttempts = 0;
+          resolve();
+        }
+        this.handleMessage(message);
+      });
+      socket.addEventListener("error", () => {
+        if (!authenticated) {
+          window.clearTimeout(timeout);
+          reject(new Error("対戦サーバーとのWebSocket接続に失敗しました。"));
+        }
+      });
+      socket.addEventListener("close", () => {
+        window.clearTimeout(timeout);
+        if (!this.ended && this.socket === socket) this.scheduleReconnect();
+      });
+    });
+  }
+
+  scheduleReconnect() {
+    if (this.reconnectTimer || this.ended) return;
+    this.reconnectAttempts += 1;
+    const delay = Math.min(1000 * 2 ** (this.reconnectAttempts - 1), 15000);
+    this.onError?.(`接続が切れました。${Math.ceil(delay / 1000)}秒後に再接続します。`);
+    this.reconnectTimer = window.setTimeout(async () => {
+      this.reconnectTimer = null;
+      try {
+        await this.connectSocket();
+      } catch {
+        if (!this.ended) this.scheduleReconnect();
+      }
+    }, delay);
+  }
+
+  handleMessage(message) {
+    if (message.type === "session") {
+      this.role =
+        message.role === "player" && message.playerId === 0
+          ? "host"
+          : message.role;
+      this.localPlayerId = message.playerId;
+      this.roomId = message.roomId;
+      this.players = message.players || [];
+      this.rules = message.rules || {};
+      if (message.gameStarted && message.snapshot) {
+        this.beginGame(message.snapshot);
+      } else {
+        this.onLobbyChange?.({
+          roomId: this.roomId,
+          role: this.role,
+          players: this.players,
+          rules: this.rules,
+        });
+      }
+    } else if (message.type === "lobby-state") {
+      this.players = message.players || [];
+      this.rules = message.rules || {};
+      this.onLobbyChange?.({
+        roomId: this.roomId,
+        role: this.role,
+        players: this.players,
+        rules: this.rules,
+      });
+    } else if (message.type === "game-start") {
+      this.players = message.players || this.players;
+      this.beginGame(message.snapshot);
+    } else if (message.type === "state-sync") {
+      if (message.snapshot) this.game.applySnapshot(message.snapshot);
+    } else if (message.type === "battle-start") {
+      this.onBattleStart?.(message);
+    } else if (message.type === "battle-end") {
+      this.onBattleEnd?.(message);
+    } else if (message.type === "session-ended") {
+      this.finish(message.reason || "オンラインセッションが終了しました。");
+    } else if (message.type === "error") {
+      this.onError?.(message.message || "サーバー要求に失敗しました。");
+    }
+  }
+
+  beginGame(snapshot) {
+    if (!snapshot) {
+      this.onError?.("サーバーからゲーム状態を受け取れませんでした。");
+      return;
+    }
+    if (!this.gameStarted) this.onGameStart?.(this.game);
+    this.gameStarted = true;
+    this.game.applySnapshot(snapshot);
+  }
+
   setRoomSettings(rules) {
-    if (this.role !== "host") return;
+    if (this.role !== "host" || this.gameStarted) return;
     this.rules = { ...rules };
-    this.emitLobby();
+    this.send({ type: "set-rules", rules: this.rules });
   }
 
   startGame() {
-    if (
-      this.role !== "host" ||
-      this.players.length < 2 ||
-      this.players.length > 4
-    )
-      return;
-    this.gameStarted = true;
-    const shuffledPlayers = [...this.players];
-    for (let index = shuffledPlayers.length - 1; index > 0; index--) {
-      const randomIndex = Math.floor(Math.random() * (index + 1));
-      [shuffledPlayers[index], shuffledPlayers[randomIndex]] = [
-        shuffledPlayers[randomIndex],
-        shuffledPlayers[index],
-      ];
-    }
-    this.players = shuffledPlayers.map((player, index) => ({
-      ...player,
-      id: index,
-    }));
-    this.localPlayerId = this.players.find(
-      (player) => player.peerId === this.network.peer.id,
-    ).id;
-    const playerNames = this.players.map((player) => player.name);
-    this.game.startGame(this.players.length, this.rules, playerNames);
-    const snapshot = this.game.createSnapshot();
-    const playerIds = Object.fromEntries(
-      this.players.map((player) => [player.peerId, player.id]),
-    );
-    this.network.send({ type: "game-start", snapshot, playerIds });
-    this.onGameStart?.(this.game);
+    if (this.role !== "host" || this.players.length < 2) return;
+    this.send({ type: "start-game" });
   }
 
   requestTerritoryClick(territoryId) {
-    if (this.role === "host") {
-      if (this.game.currentPlayerIndex === this.localPlayerId)
-        this.game.handleTerritoryClick(territoryId);
-      return;
-    }
-    this.network.send({
+    if (!["host", "player"].includes(this.role) || !this.gameStarted) return;
+    this.send({
       type: "action-request",
       action: "territory-click",
       territoryId,
@@ -106,136 +275,30 @@ export class OnlineGameSession {
   }
 
   requestEndTurn() {
-    if (this.role === "host") {
-      if (this.game.currentPlayerIndex === this.localPlayerId)
-        this.game.endTurn();
+    if (!["host", "player"].includes(this.role) || !this.gameStarted) return;
+    this.send({ type: "action-request", action: "end-turn" });
+  }
+
+  send(message) {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      this.onError?.("サーバーに接続されていません。再接続をお待ちください。");
       return;
     }
-    this.network.send({ type: "action-request", action: "end-turn" });
+    this.socket.send(JSON.stringify(message));
   }
 
-  broadcastState() {
-    if (this.role === "host")
-      this.network.send({
-        type: "state-sync",
-        snapshot: this.game.createSnapshot(),
-      });
-  }
-
-  handleMessage(message, peerId) {
-    if (this.role === "host") {
-      if (message.type === "join-request")
-        this.acceptPlayer(message.name, peerId);
-      if (message.type === "action-request") this.handleAction(message, peerId);
-      return;
-    }
-
-    if (message.type === "join-accepted") {
-      this.localPlayerId = message.playerId;
-      this.players = message.players;
-      this.emitLobby();
-    } else if (message.type === "lobby-state") {
-      this.players = message.players;
-      this.rules = message.rules;
-      this.emitLobby();
-    } else if (message.type === "game-start") {
-      if (message.type === "game-start") {
-        this.localPlayerId = message.playerIds[this.network.peer.id];
-      }
-      // UIをゲームモードに切り替えてからスナップショットを適用
-      // これによりonStateChangeのコールバック時にUIが正しく表示される
-      if (message.type === "game-start") this.onGameStart?.(this.game);
-      this.game.applySnapshot(message.snapshot);
-    } else if (message.type === "state-sync") {
-      this.game.applySnapshot(message.snapshot);
-    } else if (message.type === "battle-start") {
-      this.onBattleStart?.(message);
-    } else if (message.type === "battle-end") {
-      this.onBattleEnd?.(message);
-    } else if (message.type === "session-ended") {
-      this.end(message.reason);
-    }
-  }
-
-  acceptPlayer(name, peerId) {
-    const existingPlayer = this.players.find(
-      (player) => player.peerId === peerId,
-    );
-    if (existingPlayer) {
-      this.network.send(
-        {
-          type: "join-accepted",
-          playerId: existingPlayer.id,
-          players: this.players.map(
-            ({ peerId: _, ...publicPlayer }) => publicPlayer,
-          ),
-        },
-        peerId,
-      );
-      return;
-    }
-
-    if (this.gameStarted || this.players.length >= 4) return;
-    const player = {
-      id: this.players.length,
-      name: name || `Player ${this.players.length + 1}`,
-      peerId,
-    };
-    this.players.push(player);
-    this.network.send(
-      {
-        type: "join-accepted",
-        playerId: player.id,
-        players: this.players.map(
-          ({ peerId: _, ...publicPlayer }) => publicPlayer,
-        ),
-      },
-      peerId,
-    );
-    this.emitLobby();
-  }
-
-  handleAction(message, peerId) {
-    const player = this.players.find(
-      (candidate) => candidate.peerId === peerId,
-    );
-    if (
-      !player ||
-      this.game.phase !== "playing" ||
-      this.game.currentPlayerIndex !== player.id
-    )
-      return;
-    if (message.action === "territory-click")
-      this.game.handleTerritoryClick(message.territoryId);
-    if (message.action === "end-turn") this.game.endTurn();
-  }
-
-  emitLobby() {
-    const players = this.players.map(({ peerId: _, ...player }) => player);
-    const lobby = {
-      type: "lobby-state",
-      players,
-      rules: this.rules,
-    };
-    if (this.role === "host") this.network.send(lobby);
-    this.onLobbyChange?.({
-      roomId: this.roomId,
-      role: this.role,
-      players,
-      rules: this.rules,
-    });
-  }
-
-  fail(message) {
-    this.onError?.(message);
-    this.end(message, false);
-  }
-
-  end(reason = "オンラインセッションを終了しました。", notify = true) {
+  finish(reason, notify = true) {
     if (this.ended) return;
     this.ended = true;
-    if (notify) this.network.send({ type: "session-ended", reason });
-    this.network.close();
-    this.onSessionEnd?.(reason);
+    window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.socket?.close();
+    this.socket = null;
+    this.token = "";
+    if (notify) this.onSessionEnd?.(reason);
+  }
+
+  end(reason = "オンラインセッションを終了しました。") {
+    this.finish(reason, false);
   }
 }
