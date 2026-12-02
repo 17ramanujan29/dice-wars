@@ -432,7 +432,7 @@ export class GameRoom extends DurableObject<Env> {
     state.actors[await hashToken(token)] = { role: "player", playerId };
     await this.saveState();
     await this.updateDirectory();
-    this.broadcast({ type: "lobby-state", players: state.players, rules: state.rules });
+    this.broadcastLobbyState();
     return { ...this.metadata(), playerId };
   }
 
@@ -493,14 +493,16 @@ export class GameRoom extends DurableObject<Env> {
       const attachment = (socket.deserializeAttachment() || {}) as {
         authenticated?: boolean;
         actor?: Actor;
+        actorKey?: string;
       };
       if (!attachment.authenticated) {
         if (payload.type !== "authenticate" || typeof payload.token !== "string") {
           throw new HttpError("認証が必要です。", 401);
         }
-        const actor = state.actors[await hashToken(payload.token)];
+        const actorKey = await hashToken(payload.token);
+        const actor = state.actors[actorKey];
         if (!actor) throw new HttpError("認証に失敗しました。", 401);
-        socket.serializeAttachment({ authenticated: true, actor });
+        socket.serializeAttachment({ authenticated: true, actor, actorKey });
         this.send(socket, {
           type: "session",
           roomId: state.roomId,
@@ -515,6 +517,14 @@ export class GameRoom extends DurableObject<Env> {
       }
 
       const actor = attachment.actor!;
+      if (payload.type === "leave") {
+        if (!attachment.actorKey) {
+          throw new HttpError("セッション情報がありません。", 401);
+        }
+        await this.leaveRoom(socket, attachment.actorKey);
+        return;
+      }
+
       if (payload.type === "set-rules") {
         if (actor.role !== "player" || actor.playerId !== 0 || state.started) {
           throw new HttpError("ルールを変更できません。", 403);
@@ -522,7 +532,7 @@ export class GameRoom extends DurableObject<Env> {
         state.rules = normalizeRules(payload.rules);
         await this.saveState();
         await this.updateDirectory();
-        this.broadcast({ type: "lobby-state", players: state.players, rules: state.rules });
+        this.broadcastLobbyState();
         return;
       }
 
@@ -605,6 +615,63 @@ export class GameRoom extends DurableObject<Env> {
     }
   }
 
+  private async leaveRoom(
+    socket: WebSocket,
+    actorKey: string,
+  ): Promise<void> {
+    const state = await this.loadState();
+    const actor = state.actors[actorKey];
+    if (!actor) {
+      socket.close(1000, "ルームから退出しました。");
+      return;
+    }
+    delete state.actors[actorKey];
+
+    if (actor.role === "player" && !state.started) {
+      state.players.splice(actor.playerId, 1);
+      state.players.forEach((player, index) => {
+        player.id = index;
+      });
+      for (const [key, currentActor] of Object.entries(state.actors)) {
+        if (
+          currentActor.role === "player" &&
+          currentActor.playerId > actor.playerId
+        ) {
+          state.actors[key] = {
+            role: "player",
+            playerId: currentActor.playerId - 1,
+          };
+        }
+      }
+    }
+
+    for (const currentSocket of this.ctx.getWebSockets()) {
+      const attachment = (currentSocket.deserializeAttachment() || {}) as {
+        actorKey?: string;
+      };
+      if (!attachment.actorKey) continue;
+
+      const currentActor = state.actors[attachment.actorKey];
+      if (!currentActor) {
+        currentSocket.serializeAttachment({ authenticated: false });
+        currentSocket.close(1000, "ルームから退出しました。");
+        continue;
+      }
+      currentSocket.serializeAttachment({
+        authenticated: true,
+        actor: currentActor,
+        actorKey: attachment.actorKey,
+      });
+    }
+
+    await this.saveState();
+    await this.updateDirectory();
+    if (actor.role === "player" && !state.started) {
+      this.broadcastLobbyState(socket);
+    }
+    socket.close(1000, "ルームから退出しました。");
+  }
+
   webSocketError(socket: WebSocket, error: unknown): void {
     console.error("Room WebSocket error", error);
     try {
@@ -633,6 +700,26 @@ export class GameRoom extends DurableObject<Env> {
         authenticated?: boolean;
       };
       if (attachment.authenticated) this.send(socket, message);
+    }
+  }
+
+  private broadcastLobbyState(excludeSocket?: WebSocket): void {
+    const state = this.roomState;
+    if (!state) return;
+    for (const socket of this.ctx.getWebSockets()) {
+      if (socket === excludeSocket) continue;
+      const attachment = (socket.deserializeAttachment() || {}) as {
+        authenticated?: boolean;
+        actor?: Actor;
+      };
+      if (!attachment.authenticated || !attachment.actor) continue;
+      this.send(socket, {
+        type: "lobby-state",
+        players: state.players,
+        rules: state.rules,
+        role: attachment.actor.role,
+        playerId: attachment.actor.playerId,
+      });
     }
   }
 

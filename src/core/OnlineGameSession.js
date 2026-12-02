@@ -223,6 +223,13 @@ export class OnlineGameSession {
     } else if (message.type === "lobby-state") {
       this.players = message.players || [];
       this.rules = message.rules || {};
+      if (message.role) {
+        this.role =
+          message.role === "player" && message.playerId === 0
+            ? "host"
+            : message.role;
+        this.localPlayerId = message.playerId;
+      }
       this.onLobbyChange?.({
         roomId: this.roomId,
         role: this.role,
@@ -301,5 +308,12 @@ export class OnlineGameSession {
 
   end(reason = "オンラインセッションを終了しました。") {
     this.finish(reason, false);
+  }
+
+  leave() {
+    if (!this.ended && this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ type: "leave" }));
+    }
+    this.finish("オンラインロビーから退出しました。", false);
   }
 }
