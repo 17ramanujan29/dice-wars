@@ -268,9 +268,7 @@ function setupEventListeners() {
   // オンラインロビー退出
   document
     .getElementById("leave-online-btn")
-    .addEventListener("click", () =>
-      onlineSession.end("オンラインロビーから退出しました。"),
-    );
+    .addEventListener("click", returnToStartScreen);
 
   document
     .getElementById("refresh-spectator-rooms-btn")
