@@ -1,5 +1,21 @@
 # dice-wars
 
+## ローカル開発
+
+ゲーム画面とCloudflare Workerをそれぞれ起動します。
+
+```powershell
+# ターミナル1: リポジトリのルート
+npm run dev
+
+# ターミナル2: リポジトリのルート
+npm --prefix server run dev
+```
+
+ローカルのゲーム画面は通常 `http://localhost:5173`、Worker APIは `http://127.0.0.1:8787` です。画面側はlocalhostで起動した場合にWorkerの標準URLへ接続します。それ以外の環境では、フロントエンドのビルド環境変数 `VITE_GAME_SERVER_URL` にWorkerのベースURLを設定してください。Cloudflare Pagesではプロジェクトの **Settings > Environment variables** から設定します。URLには `/api` を含めません。
+
+本番フロントエンドで `pages.dev` / `workers.dev` 以外の独自ドメインを使う場合は、WorkerのCloudflareダッシュボードで `FRONTEND_ORIGINS` を環境変数として追加し、許可するオリジンをカンマ区切りで指定してください（例: `https://game.example.com`）。URLのパスや末尾の `/` は含めません。
+
 ## さいころで領土を支配するゲーム
 
 基本ルール
@@ -38,8 +54,39 @@ npm run build : ファイル分割を1つにまとめた最終コードがdist�
 
 ## オンライン対戦
 
-PeerJS Cloudを利用したオンライン対戦に対応しています。開始画面で「オンライン対戦」を選び、ホストは「ルームを作成」、参加者はホストから共有されたルームコードを入力して参加します。
+Cloudflare Workers + Durable Objectsを利用するオンライン対戦に対応しています。開始画面で「オンライン対戦」を選び、ホストは「ルームを作成」、参加者はホストから共有された英数字6文字のルームコードを入力して参加します。
 
-ロビーでは最大4人まで参加でき、現在の参加人数を表示します。参加者が2〜4人になった時点でホストがゲーム開始を押すと、その時点の人数で対戦人数を確定します。ゲーム中の盤面、乱数、戦闘結果、ターンはホストが管理し、参加者の操作要求を検証して全端末へ同期します。
+ロビーでは最大4人まで参加でき、現在の参加人数を表示します。参加者が2〜4人になった時点でホストがゲーム開始を押すと、その時点の人数で対戦人数を確定します。ゲーム状態と操作検証はサーバーが管理し、接続中のプレイヤーと観戦者へ同期します。ゲーム中のモード選択から観戦可能な部屋を一覧でき、観戦者は読み取り専用です。
 
-複数端末で試す場合は、各端末から同じ開発サーバーへアクセスできるネットワーク設定が必要です。PeerJS Cloudとの接続には、公開環境ではHTTPSを使用してください。現在の初期仕様ではホストまたは参加者が切断するとオンラインセッションを終了します。途中再接続、ホスト移譲、CPU引き継ぎにはまだ対応していません。
+複数端末で試す場合は、各端末からゲーム画面とWorker APIの両方に接続できる必要があります。公開環境ではHTTPS/WSSを使用してください。接続が一時的に切れた場合、同じページを開いたままであれば保存済みのサーバー状態へ再接続を試みます。ページを再読み込みした後のセッション復元、ホスト移譲、CPU引き継ぎにはまだ対応していません。
+
+## Cloudflare対戦サーバー（試験実装）
+
+`server/` にCloudflare Workers + Durable Objectsを使う対戦サーバーを追加しています。Workerが接続口を担当し、ルームごとのDurable Objectが対戦状態を管理します。ゲーム状態はDurable ObjectsのSQLiteストレージに保存され、WebSocketの休止・再開後にも読み戻します。観戦者の操作要求はサーバー側で拒否します。
+
+### ローカル起動
+
+```powershell
+cd server
+npm run dev
+```
+
+ローカルWorkerは通常 `http://localhost:8787` で起動します。`GET /health` が `{"status":"ok"}` を返せば起動確認できます。Cloudflareへの公開は、実装とローカル検証が済んだ後に `npm run deploy` で行います。
+
+### API
+
+- `GET /api/rooms` — 観戦可能なゲーム中ルーム一覧
+- `POST /api/rooms` — ルーム作成。JSON本文は `{"name":"表示名"}`。返された `roomId` と `token` を保管します。
+- `POST /api/rooms/{roomId}/join` — 待機中ルームへプレイヤー参加。JSON本文は `{"name":"表示名"}`。
+- `POST /api/rooms/{roomId}/spectate` — ゲーム中ルームへ観戦接続するためのトークンを取得。
+- `GET /api/rooms/{roomId}/ws` — WebSocket接続。接続後、`{"type":"authenticate","token":"..."}` を送ります。
+
+認証後のWebSocketメッセージ:
+
+- ホスト: `{"type":"set-rules","rules":{...}}`、`{"type":"start-game"}`
+- プレイヤー: `{"type":"action-request","action":"territory-click","territoryId":0}` または `{"type":"action-request","action":"end-turn"}`
+- サーバー: `session`、`lobby-state`、`game-start`、`battle-start`、`battle-end`、`state-sync`、`error`
+
+ルーム一覧画面と既存のオンライン対戦画面はこのAPIへ接続されています。APIトークンはサーバーが一時的なルームセッションごとに発行し、クライアントへ返します。Cloudflare API秘密鍵などの管理用認証情報をクライアントコードへ埋め込まないでください。
+
+Cloudflare無料枠は上限超過時にリクエストが失敗する場合があるため、試験運用向けです。最新の制限は[Workers料金](https://developers.cloudflare.com/workers/platform/pricing/)と[Durable Objects料金](https://developers.cloudflare.com/durable-objects/platform/pricing/)を確認してください。

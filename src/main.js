@@ -15,6 +15,7 @@ const onlineSession = new OnlineGameSession(game);
 
 // ゲームモードの状態管理
 let currentMode = "local";
+let spectatorRefreshTimer = null;
 
 /**
  * 現在のルール設定を読み取る
@@ -60,7 +61,9 @@ function saveGameResult(status) {
  * スタート画面に戻る
  */
 function returnToStartScreen() {
-  if (currentMode === "online")
+  window.clearInterval(spectatorRefreshTimer);
+  spectatorRefreshTimer = null;
+  if (currentMode === "online" || currentMode === "spectator")
     onlineSession.end("オンラインセッションを終了しました。");
   currentMode = "local";
   game.phase = "start";
@@ -85,8 +88,9 @@ function startLocalGame(playerCount) {
  * オンラインゲームを開始
  */
 function startOnlineGame() {
-  currentMode = "online";
-  ui.showInGameUI();
+  currentMode =
+    onlineSession.role === "spectator" ? "spectator" : "online";
+  ui.showInGameUI({ spectator: currentMode === "spectator" });
   renderer.start();
 }
 
@@ -96,10 +100,10 @@ function startOnlineGame() {
 game.onStateChange = (state) => {
   const canEndTurn =
     currentMode === "local" ||
-    onlineSession.localPlayerId === state.currentPlayerIndex;
+    (currentMode === "online" &&
+      ["host", "player"].includes(onlineSession.role) &&
+      onlineSession.localPlayerId === state.currentPlayerIndex);
   ui.updateGameState(state, returnToStartScreen, canEndTurn);
-  if (currentMode === "online" && onlineSession.role === "host")
-    onlineSession.broadcastState();
 };
 
 /**
@@ -114,15 +118,6 @@ game.onBattleStart = (source, target, attacker, defender) => {
     defender,
     CONFIG.ui.battleAnimationMs,
   );
-  if (currentMode === "online" && onlineSession.role === "host") {
-    onlineSession.network.send({
-      type: "battle-start",
-      source,
-      target,
-      attacker,
-      defender,
-    });
-  }
 };
 
 /**
@@ -135,14 +130,6 @@ game.onBattleEnd = (attackerScore, defenderScore, resultType) => {
     resultType,
     CONFIG.ui.battleResultDisplayMs,
   );
-  if (currentMode === "online" && onlineSession.role === "host") {
-    onlineSession.network.send({
-      type: "battle-end",
-      attackerScore,
-      defenderScore,
-      resultType,
-    });
-  }
 };
 
 /**
@@ -204,9 +191,16 @@ function setupEventListeners() {
     .getElementById("online-mode-btn")
     .addEventListener("click", () => ui.showOnlineSetup());
   document
+    .getElementById("spectator-mode-btn")
+    .addEventListener("click", showSpectatorRoomList);
+  document
     .querySelectorAll(".back-to-mode")
     .forEach((button) =>
-      button.addEventListener("click", () => ui.showStartMode()),
+      button.addEventListener("click", () => {
+        window.clearInterval(spectatorRefreshTimer);
+        spectatorRefreshTimer = null;
+        ui.showStartMode();
+      }),
     );
 
   // プレイヤー数選択
@@ -243,8 +237,8 @@ function setupEventListeners() {
       ui.clearOnlineError();
       currentMode = "online";
       const roomCode = document.getElementById("room-code-input").value.trim();
-      if (!/^\d{6}$/.test(roomCode)) {
-        ui.showOnlineError("ルームコードは6桁の数字で入力してください。");
+      if (!/^[A-HJ-NP-Z2-9]{6}$/i.test(roomCode)) {
+        ui.showOnlineError("ルームコードは英数字6文字で入力してください。");
         return;
       }
       try {
@@ -253,7 +247,7 @@ function setupEventListeners() {
           document.getElementById("online-player-name").value.trim(),
         );
       } catch (error) {
-        if (error.type === "peer-unavailable") {
+        if (error.status === 404 || error.status === 400) {
           ui.showRoomError();
         } else {
           ui.showOnlineError(error.message || "ルームに参加できませんでした。");
@@ -278,6 +272,26 @@ function setupEventListeners() {
       onlineSession.end("オンラインロビーから退出しました。"),
     );
 
+  document
+    .getElementById("refresh-spectator-rooms-btn")
+    .addEventListener("click", refreshSpectatorRooms);
+  document
+    .getElementById("spectator-room-list")
+    .addEventListener("click", async (event) => {
+      const button = event.target.closest(".spectate-room-btn");
+      if (!button) return;
+      ui.clearSpectatorError();
+      button.disabled = true;
+      try {
+        await onlineSession.spectateRoom(button.dataset.roomId);
+      } catch (error) {
+        button.disabled = false;
+        ui.showSpectatorError(
+          error.message || "部屋に接続できませんでした。",
+        );
+      }
+    });
+
   // オンライン設定ボタン
   document.getElementById("online-settings-btn").addEventListener("click", () => {
     ui.setRules(onlineSession.rules);
@@ -299,7 +313,7 @@ function setupEventListeners() {
 
   // ゲーム終了確認
   document.getElementById("confirm-quit-btn").addEventListener("click", () => {
-    saveGameResult("quit");
+    if (currentMode !== "spectator") saveGameResult("quit");
     returnToStartScreen();
   });
 
@@ -364,10 +378,29 @@ function setupRuleSync() {
  */
 function setupTerritoryClickHandler() {
   inputHandler.onTerritoryClick = (territoryId) => {
+    if (currentMode === "spectator") return;
     if (currentMode === "online")
       onlineSession.requestTerritoryClick(territoryId);
     else game.handleTerritoryClick(territoryId);
   };
+}
+
+async function refreshSpectatorRooms() {
+  ui.clearSpectatorError();
+  try {
+    const rooms = await onlineSession.listRooms();
+    ui.showSpectatorRooms(rooms);
+  } catch (error) {
+    ui.showSpectatorError(error.message || "部屋一覧を取得できませんでした。");
+  }
+}
+
+function showSpectatorRoomList() {
+  currentMode = "spectator";
+  ui.showSpectatorRooms([]);
+  refreshSpectatorRooms();
+  window.clearInterval(spectatorRefreshTimer);
+  spectatorRefreshTimer = window.setInterval(refreshSpectatorRooms, 10000);
 }
 
 // イベントリスナーの設定

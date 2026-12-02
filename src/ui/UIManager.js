@@ -14,6 +14,7 @@ export class UIManager {
     this.localSetupEl = document.getElementById("local-setup");
     this.onlineSetupEl = document.getElementById("online-setup");
     this.onlineLobbyEl = document.getElementById("online-lobby");
+    this.spectatorRoomsEl = document.getElementById("spectator-rooms");
     
     // 設定関連の要素をキャッシュ
     this.greatPowerRuleCb = document.getElementById("great-power-rule");
@@ -228,13 +229,13 @@ export class UIManager {
     }, resultDisplayMs);
   }
 
-  showInGameUI() {
+  showInGameUI({ spectator = false } = {}) {
     this.startScreenEl.style.display = "none";
     this.settingsModalEl.classList.add("hidden");
     this.endTurnBtn.classList.remove("hidden");
-    this.endTurnBtn.style.display = "block";
+    this.endTurnBtn.style.display = spectator ? "none" : "block";
     this.quitGameBtn.classList.remove("hidden");
-    this.inGameSettingsBtn.classList.remove("hidden");
+    this.inGameSettingsBtn.classList.toggle("hidden", spectator);
   }
 
   resetToStartScreen() {
@@ -268,28 +269,23 @@ export class UIManager {
       this.localSetupEl,
       this.onlineSetupEl,
       this.onlineLobbyEl,
+      this.spectatorRoomsEl,
     ].forEach((element) => element.classList.add("hidden"));
     this.modeSelectionEl.classList.remove("hidden");
   }
 
   showLocalSetup() {
-    [this.modeSelectionEl, this.onlineSetupEl, this.onlineLobbyEl].forEach(
-      (element) => element.classList.add("hidden"),
-    );
+    this.hideStartPanels();
     this.localSetupEl.classList.remove("hidden");
   }
 
   showOnlineSetup() {
-    [this.modeSelectionEl, this.localSetupEl, this.onlineLobbyEl].forEach(
-      (element) => element.classList.add("hidden"),
-    );
+    this.hideStartPanels();
     this.onlineSetupEl.classList.remove("hidden");
   }
 
   showOnlineLobby(lobby) {
-    [this.modeSelectionEl, this.localSetupEl, this.onlineSetupEl].forEach(
-      (element) => element.classList.add("hidden"),
-    );
+    this.hideStartPanels();
     this.onlineLobbyEl.classList.remove("hidden");
 
     // ホストから受信したルール設定を保存
@@ -377,6 +373,56 @@ export class UIManager {
 
   clearOnlineError() {
     document.getElementById("online-error").innerText = "";
+  }
+
+  showSpectatorRooms(rooms) {
+    this.hideStartPanels();
+    this.spectatorRoomsEl.classList.remove("hidden");
+    const list = document.getElementById("spectator-room-list");
+    list.replaceChildren();
+
+    if (rooms.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "text-gray-400 py-2";
+      empty.innerText = "現在、観戦できる部屋はありません。";
+      list.appendChild(empty);
+      return;
+    }
+
+    rooms.forEach((room) => {
+      const item = document.createElement("li");
+      item.className = "spectator-room-item";
+      const details = document.createElement("span");
+      details.innerText = `${room.roomId} — ${room.players
+        .map((player) => player.name)
+        .join("、")} (${room.playerCount}人)`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className =
+        "spectate-room-btn bg-purple-700 hover:bg-purple-600 text-white font-bold py-2 px-4 rounded";
+      button.dataset.roomId = room.roomId;
+      button.innerText = "観戦する";
+      item.append(details, button);
+      list.appendChild(item);
+    });
+  }
+
+  showSpectatorError(message) {
+    document.getElementById("spectator-error").innerText = message;
+  }
+
+  clearSpectatorError() {
+    this.showSpectatorError("");
+  }
+
+  hideStartPanels() {
+    [
+      this.modeSelectionEl,
+      this.localSetupEl,
+      this.onlineSetupEl,
+      this.onlineLobbyEl,
+      this.spectatorRoomsEl,
+    ].forEach((element) => element.classList.add("hidden"));
   }
 
   showRoomError(message = "ルームコードを確認してください。") {

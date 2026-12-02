@@ -1,5 +1,5 @@
 import { GAME_CONFIG } from '../config/index.js';
-import { getValidNeighbors, getHexCenter } from '../utils/hexUtils.js';
+import { HEX_DIRS, getHexCenter } from '../utils/hexUtils.js';
 import { Territory } from '../models/Territory.js';
 
 /**
@@ -99,8 +99,24 @@ export class MapGenerator {
         const available = [];
         for (let c = 0; c < GAME_CONFIG.gridWidth; c++) {
             for (let r = 0; r < GAME_CONFIG.gridHeight; r++) {
-                if (!hexGrid[c][r].active && 
-                    getValidNeighbors(c, r).some(n => hexGrid[n.col][n.row].active)) {
+                if (hexGrid[c][r].active) continue;
+                const dirs = HEX_DIRS[c & 1];
+                let touchesTerritory = false;
+                for (const [dc, dr] of dirs) {
+                    const nc = c + dc;
+                    const nr = r + dr;
+                    if (
+                        nc >= 0 &&
+                        nc < GAME_CONFIG.gridWidth &&
+                        nr >= 0 &&
+                        nr < GAME_CONFIG.gridHeight &&
+                        hexGrid[nc][nr].active
+                    ) {
+                        touchesTerritory = true;
+                        break;
+                    }
+                }
+                if (touchesTerritory) {
                     available.push({ col: c, row: r });
                 }
             }
@@ -116,13 +132,24 @@ export class MapGenerator {
      */
     static findNextNeighbor(hexGrid, tempHexes) {
         const potential = [];
+        const seen = new Set();
         for (let h of tempHexes) {
-            getValidNeighbors(h.c, h.r).forEach(n => {
-                if (!hexGrid[n.col][n.row].active && 
-                    !potential.some(pn => pn.col === n.col && pn.row === n.row)) {
-                    potential.push(n);
+            for (const [dc, dr] of HEX_DIRS[h.c & 1]) {
+                const col = h.c + dc;
+                const row = h.r + dr;
+                if (
+                    col >= 0 &&
+                    col < GAME_CONFIG.gridWidth &&
+                    row >= 0 &&
+                    row < GAME_CONFIG.gridHeight
+                ) {
+                    const key = col * GAME_CONFIG.gridHeight + row;
+                    if (!hexGrid[col][row].active && !seen.has(key)) {
+                        seen.add(key);
+                        potential.push({ col, row });
+                    }
                 }
-            });
+            }
         }
         return potential.length ? potential[Math.floor(Math.random() * potential.length)] : null;
     }
