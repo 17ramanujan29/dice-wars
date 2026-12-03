@@ -85,7 +85,8 @@ npm run dev
 
 - ホスト: `{"type":"set-rules","rules":{...}}`、`{"type":"start-game"}`
 - プレイヤー: `{"type":"action-request","action":"territory-click","territoryId":0}` または `{"type":"action-request","action":"end-turn"}`
-- サーバー: `session`、`lobby-state`、`game-start`、`battle-start`、`battle-end`、`state-sync`、`error`
+- プレイヤー: `{"type":"end-game"}` — 試合終了を全参加者と観戦者に通知
+- サーバー: `session`、`lobby-state`、`game-start`、`battle-start`、`battle-end`、`state-sync`、`game-ended`、`error`
 
 ルーム一覧画面と既存のオンライン対戦画面はこのAPIへ接続されています。APIトークンはサーバーが一時的なルームセッションごとに発行し、クライアントへ返します。Cloudflare API秘密鍵などの管理用認証情報をクライアントコードへ埋め込まないでください。
 

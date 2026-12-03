@@ -21,6 +21,7 @@ export class OnlineGameSession {
     this.rules = {};
     this.gameStarted = false;
     this.ended = true;
+    this.pendingEndGame = false;
     this.socket = null;
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
@@ -28,6 +29,7 @@ export class OnlineGameSession {
     this.onGameStart = null;
     this.onBattleStart = null;
     this.onBattleEnd = null;
+    this.onGameEnded = null;
     this.onSessionEnd = null;
     this.onError = null;
   }
@@ -245,10 +247,24 @@ export class OnlineGameSession {
       this.onBattleStart?.(message);
     } else if (message.type === "battle-end") {
       this.onBattleEnd?.(message);
+    } else if (message.type === "game-ended") {
+      if (!message.snapshot) {
+        this.onError?.("サーバーから試合終了状態を受け取れませんでした。");
+        return;
+      }
+      this.pendingEndGame = false;
+      this.finish("オンライン試合が終了しました。", false);
+      this.game.applySnapshot(message.snapshot);
+      this.onGameEnded?.();
     } else if (message.type === "session-ended") {
       this.finish(message.reason || "オンラインセッションが終了しました。");
     } else if (message.type === "error") {
-      this.onError?.(message.message || "サーバー要求に失敗しました。");
+      const errorMessage =
+        this.pendingEndGame && message.message === "未対応のメッセージです。"
+          ? "対戦サーバーが試合終了機能に対応していません。サーバーを更新してから再試行してください。"
+          : message.message || "サーバー要求に失敗しました。";
+      this.pendingEndGame = false;
+      this.onError?.(errorMessage);
     }
   }
 
@@ -287,12 +303,20 @@ export class OnlineGameSession {
     this.send({ type: "action-request", action: "end-turn" });
   }
 
+  requestEndGame() {
+    if (!["host", "player"].includes(this.role) || !this.gameStarted) return false;
+    const sent = this.send({ type: "end-game" });
+    this.pendingEndGame = sent;
+    return sent;
+  }
+
   send(message) {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
       this.onError?.("サーバーに接続されていません。再接続をお待ちください。");
-      return;
+      return false;
     }
     this.socket.send(JSON.stringify(message));
+    return true;
   }
 
   finish(reason, notify = true) {

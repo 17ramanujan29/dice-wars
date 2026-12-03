@@ -166,7 +166,17 @@ onlineSession.onBattleEnd = (battle) => {
   );
 };
 
-onlineSession.onError = (message) => ui.showOnlineError(message);
+onlineSession.onGameEnded = () => {
+  if (currentMode !== "spectator") saveGameResult("quit");
+};
+onlineSession.onError = (message) => {
+  if (!document.getElementById("quit-modal").classList.contains("hidden")) {
+    ui.showQuitError(message);
+    document.getElementById("confirm-quit-btn").disabled = false;
+  } else {
+    ui.showOnlineError(message);
+  }
+};
 
 /**
  * オンラインセッション終了ハンドラ
@@ -308,14 +318,31 @@ function setupEventListeners() {
   // ゲーム終了ボタン
   document
     .getElementById("quit-game-btn")
-    .addEventListener("click", () =>
-      document.getElementById("quit-modal").classList.remove("hidden"),
-    );
+    .addEventListener("click", () => {
+      ui.showQuitError("");
+      document.getElementById("confirm-quit-btn").disabled = false;
+      document.getElementById("quit-modal").classList.remove("hidden");
+    });
 
   // ゲーム終了確認
   document.getElementById("confirm-quit-btn").addEventListener("click", () => {
-    if (currentMode !== "spectator") saveGameResult("quit");
-    returnToStartScreen();
+    if (currentMode === "spectator") {
+      returnToStartScreen();
+      return;
+    }
+
+    if (currentMode === "online") {
+      if (!onlineSession.requestEndGame()) {
+        ui.showQuitError("サーバーに接続できません。再接続後にもう一度お試しください。");
+      } else {
+        document.getElementById("confirm-quit-btn").disabled = true;
+      }
+      return;
+    }
+
+    saveGameResult("quit");
+    game.phase = "gameover";
+    ui.showGameResult(game, returnToStartScreen);
   });
 
   // ゲーム終了キャンセル
