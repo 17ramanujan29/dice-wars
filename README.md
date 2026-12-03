@@ -14,7 +14,7 @@ npm --prefix server run dev
 
 ローカルのゲーム画面は通常 `http://localhost:5173`、Worker APIは `http://127.0.0.1:8787` です。画面側はlocalhostで起動した場合にWorkerの標準URLへ接続します。それ以外の環境では、フロントエンドのビルド環境変数 `VITE_GAME_SERVER_URL` にWorkerのベースURLを設定してください。Cloudflare Pagesではプロジェクトの **Settings > Environment variables** から設定します。URLには `/api` を含めません。
 
-本番フロントエンドで `pages.dev` / `workers.dev` 以外の独自ドメインを使う場合は、WorkerのCloudflareダッシュボードで `FRONTEND_ORIGINS` を環境変数として追加し、許可するオリジンをカンマ区切りで指定してください（例: `https://game.example.com`）。URLのパスや末尾の `/` は含めません。
+GitHub Pages の `https://17ramanujan29.github.io` はWorkerで許可済みです。本番フロントエンドで `pages.dev` / `workers.dev` 以外の独自ドメインを使う場合は、WorkerのCloudflareダッシュボードで `FRONTEND_ORIGINS` を環境変数として追加し、許可するオリジンをカンマ区切りで指定してください（例: `https://game.example.com`）。URLのパスや末尾の `/` は含めません。
 
 ## さいころで領土を支配するゲーム
 
