@@ -1,0 +1,59 @@
+/** @vitest-environment jsdom */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { OnlineGameSession } from "./OnlineGameSession.js";
+
+describe("OnlineGameSession game termination", () => {
+  let game;
+  let session;
+
+  beforeEach(() => {
+    game = { applySnapshot: vi.fn() };
+    session = new OnlineGameSession(game);
+    session.ended = false;
+    session.gameStarted = true;
+    session.role = "player";
+  });
+
+  it("requests a server-coordinated end game", () => {
+    const send = vi.fn();
+    session.socket = { readyState: WebSocket.OPEN, send };
+
+    expect(session.requestEndGame()).toBe(true);
+    expect(send).toHaveBeenCalledWith(JSON.stringify({ type: "end-game" }));
+    expect(session.ended).toBe(false);
+  });
+
+  it("applies the final snapshot and closes when the server ends the game", () => {
+    const close = vi.fn();
+    const snapshot = { phase: "gameover", winnerId: null };
+    const onGameEnded = vi.fn();
+    session.socket = { close };
+    session.token = "session-token";
+    session.onGameEnded = onGameEnded;
+
+    session.handleMessage({ type: "game-ended", snapshot });
+
+    expect(game.applySnapshot).toHaveBeenCalledWith(snapshot);
+    expect(onGameEnded).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(session.ended).toBe(true);
+  });
+
+  it("explains that the server needs updating when it rejects end-game", () => {
+    const send = vi.fn();
+    const onError = vi.fn();
+    session.socket = { readyState: WebSocket.OPEN, send };
+    session.onError = onError;
+
+    session.requestEndGame();
+    session.handleMessage({
+      type: "error",
+      message: "未対応のメッセージです。",
+    });
+
+    expect(onError).toHaveBeenCalledWith(
+      "対戦サーバーが試合終了機能に対応していません。サーバーを更新してから再試行してください。",
+    );
+    expect(session.pendingEndGame).toBe(false);
+  });
+});

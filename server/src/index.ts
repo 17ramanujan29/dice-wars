@@ -562,6 +562,25 @@ export class GameRoom extends DurableObject<Env> {
         return;
       }
 
+      if (payload.type === "end-game") {
+        if (
+          actor.role !== "player" ||
+          !state.started ||
+          !this.game ||
+          this.game.phase !== "playing"
+        ) {
+          throw new HttpError("試合を終了できません。", 409);
+        }
+        this.game.phase = "gameover";
+        await this.saveState();
+        await this.updateDirectory();
+        this.broadcast({
+          type: "game-ended",
+          snapshot: state.snapshot,
+        });
+        return;
+      }
+
       if (payload.type !== "action-request") {
         throw new HttpError("未対応のメッセージです。", 400);
       }

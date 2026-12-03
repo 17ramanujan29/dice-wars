@@ -9,6 +9,9 @@ export class UIManager {
     this.battleModalEl = document.getElementById("battle-modal");
     this.settingsModalEl = document.getElementById("settings-modal");
     this.quitModalEl = document.getElementById("quit-modal");
+    this.gameResultScreenEl = document.getElementById("game-result-screen");
+    this.gameResultWinnerEl = document.getElementById("game-result-winner");
+    this.gameResultPlayersEl = document.getElementById("game-result-players");
     this.roomErrorModalEl = document.getElementById("room-error-modal");
     this.modeSelectionEl = document.getElementById("mode-selection");
     this.localSetupEl = document.getElementById("local-setup");
@@ -139,15 +142,11 @@ export class UIManager {
     }
   }
 
-  updateGameState(state, onRestartCallback, canEndTurn = true) {
+  updateGameState(state, onReturnToTitle, canEndTurn = true) {
     if (state.phase === "gameover") {
-      this.turnInfoEl.innerHTML = `
-                <span style="color: ${state.winner.color}; font-size: 2rem;">${state.winner.name} Wins!</span>
-                <button id="restart-btn" class="ui-panel bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded mt-4">Play Again</button>
-            `;
+      this.showGameResult(state, onReturnToTitle);
       this.endTurnBtn.style.display = "none";
       this.setEndTurnAvailability(false);
-      document.getElementById("restart-btn").onclick = onRestartCallback;
       return;
     }
 
@@ -187,6 +186,62 @@ export class UIManager {
             `;
       this.playerStatsEl.appendChild(div);
     });
+  }
+
+  showGameResult(state, onReturnToTitle) {
+    const winner = state.winner;
+    this.quitModalEl.classList.add("hidden");
+    this.endTurnBtn.style.display = "none";
+    this.setEndTurnAvailability(false);
+    this.gameResultWinnerEl.textContent = winner
+      ? `${winner.name} の勝利！`
+      : "試合終了";
+    this.gameResultWinnerEl.style.color = winner?.color || "";
+
+    const standings = state.players
+      .map((player) => {
+        const territories = state.getOwnedTerritories(player.id);
+        return {
+          player,
+          territoryCount: territories.length,
+          diceCount: territories.reduce(
+            (total, territory) => total + territory.dice,
+            0,
+          ),
+        };
+      })
+      .sort(
+        (first, second) =>
+          Number(second.player.id === winner?.id) -
+            Number(first.player.id === winner?.id) ||
+          second.territoryCount - first.territoryCount ||
+          second.diceCount - first.diceCount,
+      );
+
+    this.gameResultPlayersEl.replaceChildren();
+    standings.forEach(({ player, territoryCount, diceCount }, index) => {
+      const item = document.createElement("li");
+      item.className =
+        "flex items-center justify-between gap-3 rounded bg-gray-700 px-3 py-2";
+      const name = document.createElement("span");
+      name.className = "font-bold";
+      name.style.color = player.color;
+      name.textContent = player.id === winner?.id
+        ? `優勝　${player.name}`
+        : `${index + 1}位　${player.name}`;
+      const score = document.createElement("span");
+      score.className = "shrink-0 text-sm text-gray-200";
+      score.textContent = `${territoryCount}領土 / 🎲${diceCount}`;
+      item.append(name, score);
+      this.gameResultPlayersEl.appendChild(item);
+    });
+
+    document.getElementById("result-to-title-btn").onclick = onReturnToTitle;
+    this.gameResultScreenEl.classList.remove("hidden");
+  }
+
+  showQuitError(message) {
+    document.getElementById("quit-error").textContent = message;
   }
 
   showBattleStart(src, tgt, atkP, defP, animationMs) {
@@ -231,6 +286,7 @@ export class UIManager {
 
   showInGameUI({ spectator = false } = {}) {
     this.startScreenEl.style.display = "none";
+    this.gameResultScreenEl.classList.add("hidden");
     this.settingsModalEl.classList.add("hidden");
     this.endTurnBtn.classList.remove("hidden");
     this.endTurnBtn.style.display = spectator ? "none" : "block";
@@ -240,6 +296,7 @@ export class UIManager {
 
   resetToStartScreen() {
     this.quitModalEl.classList.add("hidden");
+    this.gameResultScreenEl.classList.add("hidden");
     this.battleModalEl.style.display = "none";
     this.settingsModalEl.classList.add("hidden");
 
