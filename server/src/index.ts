@@ -84,6 +84,7 @@ function isAllowedOrigin(origin: string, configuredOrigins = ""): boolean {
   try {
     const url = new URL(origin);
     return (
+      url.origin === "https://17ramanujan29.github.io" ||
       (url.protocol === "http:" &&
         (url.hostname === "localhost" || url.hostname === "127.0.0.1")) ||
       (url.protocol === "https:" &&
