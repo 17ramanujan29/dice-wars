@@ -315,6 +315,14 @@ function setupEventListeners() {
     document.getElementById("join-room-form").classList.remove("hidden");
   });
 
+  document.getElementById("room-code-input").addEventListener("beforeinput", (event) => {
+    if (event.data && /[^0-9]/.test(event.data)) event.preventDefault();
+  });
+
+  document.getElementById("room-code-input").addEventListener("input", (event) => {
+    event.target.value = event.target.value.replace(/[^0-9]/g, "").slice(0, 6);
+  });
+
   // オンラインルーム参加
   document
     .getElementById("connect-room-btn")
@@ -322,8 +330,8 @@ function setupEventListeners() {
       ui.clearOnlineError();
       currentMode = "online";
       const roomCode = document.getElementById("room-code-input").value.trim();
-      if (!/^[A-HJ-NP-Z2-9]{6}$/i.test(roomCode)) {
-        ui.showOnlineError("ルームコードは英数字6文字で入力してください。");
+      if (!/^[0-9]{6}$/.test(roomCode)) {
+        ui.showOnlineError("ルームコードは数字6桁で入力してください。");
         return;
       }
       try {

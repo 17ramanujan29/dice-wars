@@ -10,7 +10,6 @@ const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_PLAYERS = 4;
 const CPU_ACTION_DELAY_MS = 350;
 const CPU_ATTACK_DELAY_MS = UI_CONFIG.battleResultDisplayMs + 500;
-const ROOM_CODE_CHARACTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const RULE_KEYS = [
   "greatPower",
   "latterBonusDice",
@@ -163,10 +162,7 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
 
 function randomRoomCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(6));
-  return Array.from(
-    bytes,
-    (byte) => ROOM_CODE_CHARACTERS[byte % ROOM_CODE_CHARACTERS.length],
-  ).join("");
+  return Array.from(bytes, (byte) => String(byte % 10)).join("");
 }
 
 function randomToken(): string {
@@ -235,8 +231,8 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     segments[1] === "rooms" &&
     ["join", "spectate"].includes(segments[3])
   ) {
-    const roomId = segments[2].toUpperCase();
-    if (!/^[A-HJ-NP-Z2-9]{6}$/.test(roomId)) {
+    const roomId = segments[2];
+    if (!/^[0-9]{6}$/.test(roomId)) {
       throw new HttpError("ルームコードを確認してください。", 400);
     }
     const body = segments[3] === "join" ? await readJson(request) : {};
@@ -266,8 +262,8 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (origin && !isAllowedOrigin(origin, env.FRONTEND_ORIGINS)) {
       throw new HttpError("許可されていない接続元です。", 403);
     }
-    const roomId = segments[2].toUpperCase();
-    if (!/^[A-HJ-NP-Z2-9]{6}$/.test(roomId)) {
+    const roomId = segments[2];
+    if (!/^[0-9]{6}$/.test(roomId)) {
       throw new HttpError("ルームコードを確認してください。", 400);
     }
     return getRoomStub(env, roomId).fetch(request);
