@@ -53,7 +53,7 @@ export class OnlineGameSession {
 
   async joinRoom(roomId, name) {
     const result = await this.request(
-      `/api/rooms/${encodeURIComponent(roomId.trim().toUpperCase())}/join`,
+      `/api/rooms/${encodeURIComponent(roomId.trim())}/join`,
       { method: "POST", body: { name } },
     );
     await this.startSession(result, "player");
@@ -61,7 +61,7 @@ export class OnlineGameSession {
 
   async spectateRoom(roomId) {
     const result = await this.request(
-      `/api/rooms/${encodeURIComponent(roomId)}/spectate`,
+      `/api/rooms/${encodeURIComponent(roomId.trim())}/spectate`,
       { method: "POST", body: {} },
     );
     await this.startSession(result, "spectator");

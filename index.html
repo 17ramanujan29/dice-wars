@@ -187,11 +187,13 @@
           <div id="join-room-form" class="hidden mb-4">
             <input
               id="room-code-input"
-              class="w-full p-3 bg-gray-700 text-white rounded border border-gray-500 uppercase"
+              type="text"
+              class="w-full p-3 bg-gray-700 text-white rounded border border-gray-500"
               maxlength="6"
-              placeholder="6文字のルームコード"
+              placeholder="6桁のルームコード"
               inputmode="numeric"
-              pattern="[A-HJ-NP-Z2-9]{6}"
+              autocomplete="off"
+              pattern="[0-9]{6}"
               minlength="6"
             />
             <button
