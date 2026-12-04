@@ -1,0 +1,559 @@
+import { GAME_CONFIG } from "../config/index.js";
+
+export const STANDARD_CPU_PROFILE = Object.freeze({
+  name: "standard",
+  weights: Object.freeze({
+    die: 1,
+    territoryControl: 1.25,
+    reinforcement: 0.6,
+    reinforcementAttribution: 0.5,
+    attackOpportunity: 0.25,
+    threatFocus: 0.6,
+    opponentImpact: 0.7,
+    passAttractiveness: 0.35,
+    survivalValue: 1,
+  }),
+});
+
+const MAX_FULLY_EVALUATED_ATTACKS = 1;
+const combatProbabilityCache = new Map();
+const reinforcementCache = new WeakMap();
+
+function getRollDistribution(diceCount) {
+  let distribution = [1];
+  for (let dice = 0; dice < diceCount; dice++) {
+    const next = Array(distribution.length + GAME_CONFIG.diceSides).fill(0);
+    for (let sum = 0; sum < distribution.length; sum++) {
+      for (let roll = 1; roll <= GAME_CONFIG.diceSides; roll++) {
+        next[sum + roll] += distribution[sum] / GAME_CONFIG.diceSides;
+      }
+    }
+    distribution = next;
+  }
+  return distribution;
+}
+
+export function getBattleOutcomeProbabilities(attackerDice, defenderDice) {
+  const cacheKey = `${attackerDice}:${defenderDice}`;
+  const cached = combatProbabilityCache.get(cacheKey);
+  if (cached) return cached;
+
+  const attackerRolls = getRollDistribution(attackerDice);
+  const defenderRolls = getRollDistribution(defenderDice);
+  let win = 0;
+  let draw = 0;
+  let loss = 0;
+  for (let attackerScore = 0; attackerScore < attackerRolls.length; attackerScore++) {
+    for (let defenderScore = 0; defenderScore < defenderRolls.length; defenderScore++) {
+      const probability = attackerRolls[attackerScore] * defenderRolls[defenderScore];
+      if (attackerScore > defenderScore) win += probability;
+      else if (attackerScore === defenderScore) draw += probability;
+      else loss += probability;
+    }
+  }
+
+  const result = { win, draw, loss };
+  combatProbabilityCache.set(cacheKey, result);
+  return result;
+}
+
+function getOwned(territories, playerId) {
+  return territories.filter((territory) => territory.owner === playerId);
+}
+
+function getReinforcementRules(game, playerId, territories) {
+  const view = Object.create(game);
+  view.territories = territories;
+  return {
+    count: view.getReinforcementCount(playerId),
+    maxDice: view.getReinforcementMaxDice(playerId),
+  };
+}
+
+function addToHistogram(histogram, diceCount, delta) {
+  const next = [...histogram];
+  next[diceCount] += delta;
+  return next;
+}
+
+function reinforceFocalTerritory(initialDice, otherDice, reinforcementCount, maxDice) {
+  const histogram = Array(maxDice + 1).fill(0);
+  for (const dice of otherDice) histogram[dice]++;
+
+  let states = new Map([[`${initialDice}|${histogram.join(",")}`, 1]]);
+  for (let step = 0; step < reinforcementCount; step++) {
+    const nextStates = new Map();
+    const addState = (focalDice, nextHistogram, probability) => {
+      const key = `${focalDice}|${nextHistogram.join(",")}`;
+      nextStates.set(key, (nextStates.get(key) || 0) + probability);
+    };
+
+    for (const [key, stateProbability] of states) {
+      const separator = key.indexOf("|");
+      const focalDice = Number(key.slice(0, separator));
+      const currentHistogram = key
+        .slice(separator + 1)
+        .split(",")
+        .map(Number);
+      let eligible = focalDice < maxDice ? 1 : 0;
+      for (let dice = 1; dice < maxDice; dice++) {
+        eligible += currentHistogram[dice];
+      }
+
+      if (eligible === 0) {
+        addState(focalDice, currentHistogram, stateProbability);
+        continue;
+      }
+      if (focalDice < maxDice) {
+        addState(focalDice + 1, currentHistogram, stateProbability / eligible);
+      }
+      for (let dice = 1; dice < maxDice; dice++) {
+        const count = currentHistogram[dice];
+        if (!count) continue;
+        const changed = addToHistogram(currentHistogram, dice, -1);
+        changed[dice + 1]++;
+        addState(focalDice, changed, stateProbability * count / eligible);
+      }
+    }
+    states = nextStates;
+  }
+
+  const finalDistribution = Array(maxDice + 1).fill(0);
+  for (const [key, probability] of states) {
+    const focalDice = Number(key.slice(0, key.indexOf("|")));
+    finalDistribution[focalDice] += probability;
+  }
+  return finalDistribution;
+}
+
+export function getExpectedReinforcementDistribution(game, playerId, territories = game.territories) {
+  const owned = getOwned(territories, playerId);
+  const { count, maxDice } = getReinforcementRules(game, playerId, territories);
+  const cacheKey = `${playerId}:${count}:${maxDice}:${owned
+    .map((territory) => `${territory.id}.${territory.dice}`)
+    .sort()
+    .join(",")}`;
+  let cache = reinforcementCache.get(game);
+  if (!cache) {
+    cache = new Map();
+    reinforcementCache.set(game, cache);
+  }
+  if (cache.has(cacheKey)) return cache.get(cacheKey);
+
+  const groupedDistributions = new Map();
+  const result = new Map();
+  for (const territory of owned) {
+    if (!groupedDistributions.has(territory.dice)) {
+      groupedDistributions.set(
+        territory.dice,
+        reinforceFocalTerritory(
+          territory.dice,
+          owned
+            .filter((other) => other.id !== territory.id)
+            .map((other) => other.dice),
+          count,
+          maxDice,
+        ),
+      );
+    }
+    result.set(territory.id, groupedDistributions.get(territory.dice));
+  }
+
+  cache.set(cacheKey, result);
+  return result;
+}
+
+function getReinforcementValue(game, playerId, territory, distribution, profile) {
+  const before = territory.dice;
+  let expectedIncrease = 0;
+  for (let dice = before; dice < distribution.length; dice++) {
+    expectedIncrease += (dice - before) * distribution[dice];
+  }
+  return expectedIncrease * profile.weights.die * profile.weights.reinforcement;
+}
+
+function getConnectivityShares(game, playerId, territories, reinforcementValue) {
+  const owned = getOwned(territories, playerId);
+  if (owned.length === 0) return new Map();
+
+  const fullCount = getReinforcementRules(game, playerId, territories).count;
+  const marginal = new Map();
+  let totalMarginal = 0;
+  for (const territory of owned) {
+    const without = getReinforcementRules(
+      game,
+      playerId,
+      territories.filter((candidate) => candidate.id !== territory.id),
+    ).count;
+    const contribution = Math.max(0, fullCount - without);
+    marginal.set(territory.id, contribution);
+    totalMarginal += contribution;
+  }
+
+  if (totalMarginal === 0) {
+    for (const territory of owned) marginal.set(territory.id, 1);
+    totalMarginal = owned.length;
+  }
+
+  const shares = new Map();
+  for (const territory of owned) {
+    shares.set(territory.id, marginal.get(territory.id) / totalMarginal);
+  }
+
+  // Split the expected reinforcement value between where dice are likely to land
+  // and the territories that preserve the connected reinforcement budget.
+  const attributed = new Map();
+  const totalValue = [...reinforcementValue.values()].reduce(
+    (sum, value) => sum + value,
+    0,
+  );
+  for (const territory of owned) {
+    attributed.set(territory.id, totalValue * shares.get(territory.id));
+  }
+  return attributed;
+}
+
+function getAttackOptions(game, territories, attackerId, profile) {
+  const attacksByTarget = new Map();
+
+  for (const source of getOwned(territories, attackerId)) {
+    if (source.dice <= GAME_CONFIG.minDiceToAttack) continue;
+    for (const target of territories) {
+      if (
+        target.owner === attackerId ||
+        !game.areAdjacent(source, target)
+      ) {
+        continue;
+      }
+      const probabilities = getBattleOutcomeProbabilities(source.dice, target.dice);
+      const attractiveness =
+        probabilities.win * (1 + target.dice * 0.25) *
+        Math.max(0.05, profile.weights.attackOpportunity);
+      const option = { source, target, probabilities, attractiveness };
+      if (!attacksByTarget.has(target.id)) attacksByTarget.set(target.id, []);
+      attacksByTarget.get(target.id).push(option);
+    }
+  }
+  return { attacksByTarget };
+}
+
+function getTerritoryRisk(game, territories, profile) {
+  const riskByTerritory = new Map(territories.map((territory) => [territory.id, 0]));
+  for (const attacker of game.players) {
+    const { attacksByTarget } = getAttackOptions(game, territories, attacker.id, profile);
+    const attacks = [...attacksByTarget.values()].flat();
+    const totalAttractiveness = attacks.reduce(
+      (total, option) => total + option.attractiveness,
+      profile.weights.passAttractiveness,
+    );
+    if (totalAttractiveness <= 0) continue;
+
+    for (const [targetId, options] of attacksByTarget) {
+      if (options[0]?.target.owner === attacker.id) continue;
+      const attackedAndWon = options.reduce(
+        (total, option) =>
+          total +
+          (option.attractiveness / totalAttractiveness) *
+            option.probabilities.win,
+        0,
+      );
+      riskByTerritory.set(
+        targetId,
+        1 -
+          (1 - (riskByTerritory.get(targetId) || 0)) *
+            (1 - attackedAndWon),
+      );
+    }
+  }
+  return riskByTerritory;
+}
+
+function getPlayerTerritoryValues(
+  game,
+  territories,
+  playerId,
+  profile,
+  risks = getTerritoryRisk(game, territories, profile),
+) {
+  const owned = getOwned(territories, playerId);
+  const expectedDistributions = getExpectedReinforcementDistribution(
+    game,
+    playerId,
+    territories,
+  );
+  const localReinforcementValue = new Map();
+  for (const territory of owned) {
+    localReinforcementValue.set(
+      territory.id,
+      getReinforcementValue(
+        game,
+        playerId,
+        territory,
+        expectedDistributions.get(territory.id),
+        profile,
+      ),
+    );
+  }
+  const connectivityValue = getConnectivityShares(
+    game,
+    playerId,
+    territories,
+    localReinforcementValue,
+  );
+  const { attacksByTarget } = getAttackOptions(game, territories, playerId, profile);
+  const attackBySource = new Map();
+  for (const options of attacksByTarget.values()) {
+    for (const option of options) {
+      if (option.source.owner !== playerId) continue;
+      const score =
+        option.probabilities.win *
+          (1 + option.target.dice * 0.25) -
+        option.probabilities.loss *
+          Math.max(0, option.source.dice - Math.ceil(option.source.dice / 2));
+      attackBySource.set(
+        option.source.id,
+        Math.max(attackBySource.get(option.source.id) || 0, score),
+      );
+    }
+  }
+
+  const values = new Map();
+  for (const territory of owned) {
+    const survival = 1 - (risks.get(territory.id) || 0);
+    const defenseValue =
+      (profile.weights.territoryControl +
+        territory.dice * profile.weights.die) *
+      profile.weights.survivalValue;
+    const offenseValue =
+      Math.max(0, attackBySource.get(territory.id) || 0) *
+      profile.weights.attackOpportunity;
+    const reinforcement =
+      (localReinforcementValue.get(territory.id) || 0) *
+        (1 - profile.weights.reinforcementAttribution) +
+      (connectivityValue.get(territory.id) || 0) *
+        profile.weights.reinforcementAttribution;
+    values.set(
+      territory.id,
+      defenseValue * survival + offenseValue + reinforcement * survival,
+    );
+  }
+  return values;
+}
+
+function getPlayerEvaluation(game, territories, profile) {
+  const risks = getTerritoryRisk(game, territories, profile);
+  const territoryValues = game.players.map((player) =>
+    getPlayerTerritoryValues(
+      game,
+      territories,
+      player.id,
+      profile,
+      risks,
+    ),
+  );
+  const powers = territoryValues.map((values) =>
+    [...values.values()].reduce((sum, value) => sum + value, 0),
+  );
+  return { powers, territoryValues };
+}
+
+function getThreatWeights(powers, playerId, focus) {
+  const opponents = powers
+    .map((power, id) => ({ id, power }))
+    .filter((entry) => entry.id !== playerId);
+  const total = opponents.reduce((sum, opponent) => sum + opponent.power, 0);
+  if (opponents.length === 0) return new Map();
+
+  return new Map(
+    opponents.map(({ id, power }) => [
+      id,
+      (1 - focus) / opponents.length +
+        focus * (total > 0 ? power / total : 1 / opponents.length),
+    ]),
+  );
+}
+
+function makeBoard(game, changes) {
+  const board = Object.create(game);
+  board.territories = game.territories.map((territory) => ({
+    ...territory,
+    ...(changes.get(territory.id) || {}),
+  }));
+  return board;
+}
+
+function applyBattleOutcome(game, sourceId, targetId, outcome) {
+  const source = game.territories[sourceId];
+  const target = game.territories[targetId];
+  const sourceDice = source.dice;
+  const changes = new Map();
+
+  if (outcome === "win") {
+    changes.set(sourceId, { dice: 1 });
+    changes.set(targetId, {
+      owner: source.owner,
+      dice: sourceDice - 1,
+    });
+  } else if (outcome === "draw") {
+    changes.set(sourceId, {
+      dice: Math.max(1, Math.floor(sourceDice / 2)),
+    });
+    changes.set(targetId, {
+      dice: Math.max(1, Math.floor(target.dice / 2)),
+    });
+  } else {
+    changes.set(sourceId, {
+      dice: Math.max(1, Math.ceil(sourceDice / 2)),
+    });
+  }
+  const board = makeBoard(game, changes);
+  if (outcome === "win") {
+    if (
+      board.rules.greatPower &&
+      board.getMaxConnected(source.owner) >= board.rules.greatPowerThreshold
+    ) {
+      board.getOwnedTerritories(source.owner).forEach((territory) => {
+        if (territory.dice > GAME_CONFIG.greatPowerMaxDicePerTerritory) {
+          territory.dice = GAME_CONFIG.greatPowerMaxDicePerTerritory;
+        }
+      });
+    }
+    board.enforceEightDiceAdjacentLimit(source.owner);
+  }
+  return board;
+}
+
+function getUtilityFromPowers(powers, playerId, threatWeights, profile) {
+  let utility = powers[playerId];
+  for (const [opponentId, weight] of threatWeights) {
+    utility -=
+      profile.weights.opponentImpact * weight * powers[opponentId];
+  }
+  return utility;
+}
+
+function getOutcomeUtility(
+  game,
+  territories,
+  affectedPlayerIds,
+  powersBefore,
+  playerId,
+  threatWeights,
+  profile,
+) {
+  const board = Object.create(game);
+  board.territories = territories;
+  const risks = getTerritoryRisk(board, territories, profile);
+  const powersAfter = [...powersBefore];
+  for (const affectedPlayerId of affectedPlayerIds) {
+    const values = getPlayerTerritoryValues(
+      board,
+      territories,
+      affectedPlayerId,
+      profile,
+      risks,
+    );
+    powersAfter[affectedPlayerId] = [...values.values()].reduce(
+      (sum, value) => sum + value,
+      0,
+    );
+  }
+  return getUtilityFromPowers(powersAfter, playerId, threatWeights, profile);
+}
+
+/**
+ * @returns {{
+ *   type: "attack",
+ *   sourceTerritoryId: number,
+ *   targetTerritoryId: number,
+ *   expectedUtility: number
+ * } | { type: "end-turn", expectedUtility: number }}
+ */
+export function chooseStandardCpuAction(game, playerId = game.currentPlayerIndex, profile = STANDARD_CPU_PROFILE) {
+  if (
+    game.phase !== "playing" ||
+    game.currentPlayerIndex !== playerId ||
+    !game.players[playerId]
+  ) {
+    return { type: "end-turn", expectedUtility: 0 };
+  }
+
+  const { powers: powersBefore, territoryValues } = getPlayerEvaluation(
+    game,
+    game.territories,
+    profile,
+  );
+  const threatWeights = getThreatWeights(
+    powersBefore,
+    playerId,
+    profile.weights.threatFocus,
+  );
+  const baseline = getUtilityFromPowers(
+    powersBefore,
+    playerId,
+    threatWeights,
+    profile,
+  );
+  let bestAction = { type: "end-turn", expectedUtility: 0 };
+  const attackCandidates = [];
+
+  for (const source of getOwned(game.territories, playerId)) {
+    if (source.dice <= GAME_CONFIG.minDiceToAttack) continue;
+    for (const target of game.territories) {
+      if (target.owner === playerId || !game.areAdjacent(source, target)) continue;
+      const probabilities = getBattleOutcomeProbabilities(source.dice, target.dice);
+      const sourceLoss = Math.max(0, source.dice - Math.ceil(source.dice / 2));
+      const drawLoss =
+        Math.max(0, source.dice - Math.floor(source.dice / 2)) +
+        Math.max(0, target.dice - Math.floor(target.dice / 2));
+      const targetValue = territoryValues[target.owner].get(target.id) || 0;
+      const quickScore =
+        probabilities.win *
+          (targetValue + source.dice * profile.weights.die) -
+        probabilities.loss * sourceLoss * profile.weights.die -
+        probabilities.draw * drawLoss * profile.weights.die;
+      attackCandidates.push({ source, target, probabilities, quickScore });
+    }
+  }
+
+  // Keep the full outcome simulation bounded for the online worker budget.
+  attackCandidates.sort((first, second) => second.quickScore - first.quickScore);
+  for (const { source, target, probabilities } of attackCandidates.slice(
+    0,
+    MAX_FULLY_EVALUATED_ATTACKS,
+  )) {
+    const outcomes = [
+      ["win", probabilities.win],
+      ["draw", probabilities.draw],
+      ["loss", probabilities.loss],
+    ];
+    let expectedUtility = 0;
+    for (const [outcome, probability] of outcomes) {
+      if (probability === 0) continue;
+      const board = applyBattleOutcome(game, source.id, target.id, outcome);
+      expectedUtility +=
+        probability *
+        (getOutcomeUtility(
+          board,
+          board.territories,
+          outcome === "loss"
+            ? [playerId]
+            : [...new Set([playerId, target.owner])],
+          powersBefore,
+          playerId,
+          threatWeights,
+          profile,
+        ) -
+          baseline);
+    }
+    if (expectedUtility > bestAction.expectedUtility) {
+      bestAction = {
+        type: "attack",
+        sourceTerritoryId: source.id,
+        targetTerritoryId: target.id,
+        expectedUtility,
+      };
+    }
+  }
+  return bestAction;
+}

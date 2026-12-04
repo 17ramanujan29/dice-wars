@@ -57,3 +57,43 @@ describe("OnlineGameSession game termination", () => {
     expect(session.pendingEndGame).toBe(false);
   });
 });
+
+describe("OnlineGameSession CPU lobby requests", () => {
+  let session;
+
+  beforeEach(() => {
+    session = new OnlineGameSession({ applySnapshot: vi.fn() });
+    session.ended = false;
+    session.role = "host";
+  });
+
+  it("sends the CPU lobby protocol messages", () => {
+    const send = vi.fn();
+    session.socket = { readyState: WebSocket.OPEN, send };
+
+    expect(session.requestAddCpu()).toBe(true);
+    expect(session.requestRemoveCpu()).toBe(true);
+    expect(send.mock.calls.map(([message]) => JSON.parse(message))).toEqual([
+      { type: "add-cpu" },
+      { type: "remove-cpu" },
+    ]);
+  });
+
+  it("explains that the worker needs updating when it rejects CPU changes", () => {
+    const send = vi.fn();
+    const onError = vi.fn();
+    session.socket = { readyState: WebSocket.OPEN, send };
+    session.onError = onError;
+
+    expect(session.requestAddCpu()).toBe(true);
+    session.handleMessage({
+      type: "error",
+      message: "未対応のメッセージです。",
+    });
+
+    expect(onError).toHaveBeenCalledWith(
+      "対戦サーバーがCPUの追加・削除に対応していません。Workerを最新版に更新してから再試行してください。",
+    );
+    expect(session.pendingCpuChange).toBe(null);
+  });
+});

@@ -127,6 +127,21 @@
               4
             </button>
           </div>
+          <label
+            for="local-cpu-count"
+            class="block text-left text-gray-300 mb-2"
+          >
+            CPUの人数（人間プレイヤーを1人以上含めてください）
+          </label>
+          <select
+            id="local-cpu-count"
+            class="w-full p-3 mb-5 bg-gray-700 text-white rounded border border-gray-500"
+          >
+            <option value="0">0人</option>
+            <option value="1">1人</option>
+            <option value="2">2人</option>
+            <option value="3">3人</option>
+          </select>
           <button
             id="open-settings-btn"
             class="bg-gray-700 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded mb-4 border border-gray-500"
@@ -216,6 +231,20 @@
               id="online-player-list"
               class="bg-gray-900 rounded p-3 min-h-16"
             ></ul>
+          </div>
+          <div class="flex justify-center gap-3 mt-4">
+            <button
+              id="add-online-cpu-btn"
+              class="bg-blue-700 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded"
+            >
+              CPUを追加
+            </button>
+            <button
+              id="remove-online-cpu-btn"
+              class="bg-gray-600 hover:bg-gray-500 text-white font-bold py-2 px-4 rounded"
+            >
+              CPUを削除
+            </button>
           </div>
           <div class="flex justify-center gap-3 mt-5">
             <button
