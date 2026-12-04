@@ -22,6 +22,7 @@ export class OnlineGameSession {
     this.gameStarted = false;
     this.ended = true;
     this.pendingEndGame = false;
+    this.pendingCpuChange = null;
     this.socket = null;
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
@@ -259,11 +260,18 @@ export class OnlineGameSession {
     } else if (message.type === "session-ended") {
       this.finish(message.reason || "オンラインセッションが終了しました。");
     } else if (message.type === "error") {
-      const errorMessage =
-        this.pendingEndGame && message.message === "未対応のメッセージです。"
-          ? "対戦サーバーが試合終了機能に対応していません。サーバーを更新してから再試行してください。"
-          : message.message || "サーバー要求に失敗しました。";
+      let errorMessage = message.message || "サーバー要求に失敗しました。";
+      if (message.message === "未対応のメッセージです。") {
+        if (this.pendingEndGame) {
+          errorMessage =
+            "対戦サーバーが試合終了機能に対応していません。サーバーを更新してから再試行してください。";
+        } else if (this.pendingCpuChange) {
+          errorMessage =
+            "対戦サーバーがCPUの追加・削除に対応していません。Workerを最新版に更新してから再試行してください。";
+        }
+      }
       this.pendingEndGame = false;
+      this.pendingCpuChange = null;
       this.onError?.(errorMessage);
     }
   }
@@ -301,6 +309,20 @@ export class OnlineGameSession {
   requestEndTurn() {
     if (!["host", "player"].includes(this.role) || !this.gameStarted) return;
     this.send({ type: "action-request", action: "end-turn" });
+  }
+
+  requestAddCpu() {
+    if (this.role !== "host" || this.gameStarted) return false;
+    const sent = this.send({ type: "add-cpu" });
+    this.pendingCpuChange = sent ? "add" : null;
+    return sent;
+  }
+
+  requestRemoveCpu() {
+    if (this.role !== "host" || this.gameStarted) return false;
+    const sent = this.send({ type: "remove-cpu" });
+    this.pendingCpuChange = sent ? "remove" : null;
+    return sent;
   }
 
   requestEndGame() {

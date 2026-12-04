@@ -26,7 +26,7 @@ export class GameController {
     this.resolveBattlesImmediately = resolveBattlesImmediately;
   }
 
-  startGame(numPlayers, rules, playerNames = []) {
+  startGame(numPlayers, rules, playerNames = [], playerTypes = []) {
     this.rules = rules;
     const setup = GAME_CONFIG.playerSetupMap[numPlayers];
 
@@ -37,6 +37,8 @@ export class GameController {
           i,
           RENDER_CONFIG.colors[i],
           playerNames[i] || `Player ${i + 1}`,
+          playerTypes[i]?.isAI || false,
+          playerTypes[i]?.cpuProfile || "standard",
         ),
     );
 
@@ -329,30 +331,8 @@ export class GameController {
     const owned = this.getOwnedTerritories(pId);
     if (owned.length === 0) return;
 
-    const maxConnected = this.getMaxConnected(pId);
-    let count = Math.ceil(maxConnected * GAME_CONFIG.reinforcementRatio);
-
-    if (
-      this.rules.smallCountryBonus &&
-      maxConnected <= this.rules.smallCountryThreshold
-    ) {
-      count = Math.ceil(
-        GAME_CONFIG.reinforcementRatio * this.rules.smallCountryThreshold,
-      );
-    }
-    if (
-      this.rules.greatPower &&
-      maxConnected >= this.rules.greatPowerThreshold
-    ) {
-      count = Math.ceil(
-        GAME_CONFIG.reinforcementRatio * this.rules.greatPowerThreshold,
-      );
-    }
-
-    const maxDice =
-      this.rules.greatPower && maxConnected >= this.rules.greatPowerThreshold
-        ? GAME_CONFIG.greatPowerMaxDicePerTerritory
-        : GAME_CONFIG.maxDicePerTerritory;
+    let count = this.getReinforcementCount(pId);
+    const maxDice = this.getReinforcementMaxDice(pId);
 
     while (count > 0) {
       const valid = owned.filter((t) => t.dice < maxDice);
@@ -362,6 +342,36 @@ export class GameController {
     }
     this.enforceEightDiceAdjacentLimit(pId);
     this.enforceEightDiceCountLimit(pId);
+  }
+
+  getReinforcementCount(pId) {
+    const maxConnected = this.getMaxConnected(pId);
+    if (maxConnected === 0) return 0;
+    if (
+      this.rules.greatPower &&
+      maxConnected >= this.rules.greatPowerThreshold
+    ) {
+      return Math.ceil(
+        GAME_CONFIG.reinforcementRatio * this.rules.greatPowerThreshold,
+      );
+    }
+    if (
+      this.rules.smallCountryBonus &&
+      maxConnected <= this.rules.smallCountryThreshold
+    ) {
+      return Math.ceil(
+        GAME_CONFIG.reinforcementRatio * this.rules.smallCountryThreshold,
+      );
+    }
+    return Math.ceil(maxConnected * GAME_CONFIG.reinforcementRatio);
+  }
+
+  getReinforcementMaxDice(pId) {
+    const maxConnected = this.getMaxConnected(pId);
+    return this.rules.greatPower &&
+      maxConnected >= this.rules.greatPowerThreshold
+      ? GAME_CONFIG.greatPowerMaxDicePerTerritory
+      : GAME_CONFIG.maxDicePerTerritory;
   }
 
   checkWinCondition() {

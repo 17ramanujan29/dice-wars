@@ -391,13 +391,27 @@ export class UIManager {
     list.innerHTML = "";
     lobby.players.forEach((player, index) => {
       const item = document.createElement("li");
-      item.innerHTML = `<span>${player.name}</span><span>${index === 0 ? "ホスト" : "参加者"}</span>`;
+      const name = document.createElement("span");
+      name.textContent = player.name;
+      const role = document.createElement("span");
+      role.textContent = player.isAI
+        ? "CPU"
+        : index === 0
+          ? "ホスト"
+          : "参加者";
+      item.append(name, role);
       list.appendChild(item);
     });
 
     const isHost = lobby.role === "host";
+    const addCpuButton = document.getElementById("add-online-cpu-btn");
+    const removeCpuButton = document.getElementById("remove-online-cpu-btn");
     document.getElementById("online-player-count").innerText =
       `${lobby.players.length} / 4人`;
+    addCpuButton.disabled = !isHost || lobby.players.length >= 4;
+    removeCpuButton.disabled =
+      !isHost || !lobby.players.some((player) => player.isAI);
+    addCpuButton.title = lobby.players.length >= 4 ? "参加人数は4人までです" : "";
     document.getElementById("online-settings-btn").disabled = false;
     document.getElementById("start-online-btn").disabled =
       !isHost || lobby.players.length < 2;
