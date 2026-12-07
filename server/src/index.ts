@@ -1,23 +1,19 @@
 import { DurableObject } from "cloudflare:workers";
 import { GameController } from "../../src/core/GameController.js";
-import { MapGenerator } from "../../src/core/MapGenerator.js";
 import { chooseStandardCpuAction } from "../../src/ai/StandardCpu.js";
-import { GAME_CONFIG, UI_CONFIG } from "../../src/config/index.js";
+import { UI_CONFIG } from "../../src/config/index.js";
 import type { Player } from "../../src/models/Player.js";
 import type { Territory } from "../../src/models/Territory.js";
+import { HttpError, corsHeaders, isAllowedOrigin, jsonResponse, readJson } from "./http.js";
+import { normalizeRules, validatePlayerCapacity } from "./rules.js";
+import { RoomDirectory } from "./room-directory.js";
+
+export { RoomDirectory };
 
 const DIRECTORY_ID = "active-rooms";
 const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
 const CPU_ACTION_DELAY_MS = 350;
 const CPU_ATTACK_DELAY_MS = UI_CONFIG.battleResultDisplayMs + 500;
-const RULE_KEYS = [
-  "greatPower",
-  "latterBonusDice",
-  "latterBonusDice2",
-  "smallCountryBonus",
-  "eightDiceAdjacentLimit",
-  "eightDiceCountLimit",
-];
 
 type PlayerInfo = {
   id: number;
@@ -47,130 +43,10 @@ interface Env {
   FRONTEND_ORIGINS?: string;
 }
 
-class HttpError extends Error {
-  readonly publicMessage: string;
-
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(`DO_HTTP_ERROR:${status}:${message}`);
-    this.name = "HttpError";
-    this.publicMessage = message;
-  }
-}
-
-function jsonResponse(
-  body: unknown,
-  status = 200,
-  headers: HeadersInit = {},
-): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      ...headers,
-    },
-  });
-}
-
-function corsHeaders(origin: string | null, env: Env): Headers {
-  const headers = new Headers({ vary: "Origin" });
-  if (origin && isAllowedOrigin(origin, env.FRONTEND_ORIGINS)) {
-    headers.set("access-control-allow-origin", origin);
-    headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
-    headers.set(
-      "access-control-allow-headers",
-      "content-type, authorization",
-    );
-    headers.set("access-control-max-age", "86400");
-  }
-  return headers;
-}
-
-function isAllowedOrigin(origin: string, configuredOrigins = ""): boolean {
-  try {
-    const url = new URL(origin);
-    return (
-      url.origin === "https://17ramanujan29.github.io" ||
-      (url.protocol === "http:" &&
-        (url.hostname === "localhost" || url.hostname === "127.0.0.1")) ||
-      (url.protocol === "https:" &&
-        (url.hostname.endsWith(".pages.dev") ||
-          url.hostname.endsWith(".workers.dev"))) ||
-      configuredOrigins
-        .split(",")
-        .map((allowedOrigin) => allowedOrigin.trim())
-        .some((allowedOrigin) => allowedOrigin === url.origin)
-    );
-  } catch {
-    return false;
-  }
-}
-
 function normalizePlayerName(value: unknown): string {
   if (typeof value !== "string") return "Player";
   const name = value.trim().slice(0, 16);
   return name || "Player";
-}
-
-function validatePlayerCapacity(playerCount: number): void {
-  try {
-    MapGenerator.getDimensions(
-      playerCount * GAME_CONFIG.initialTerritoriesPerPlayer,
-    );
-  } catch (error) {
-    if (error instanceof RangeError) {
-      throw new HttpError("マップ容量を超える参加人数です。", 409);
-    }
-    throw error;
-  }
-}
-
-function normalizeRules(value: unknown): Record<string, boolean | number> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new HttpError("ルール設定が正しくありません。", 400);
-  }
-  const input = value as Record<string, unknown>;
-  const rules: Record<string, boolean | number> = {};
-  for (const key of RULE_KEYS) {
-    if (input[key] !== undefined && typeof input[key] !== "boolean") {
-      throw new HttpError("ルール設定が正しくありません。", 400);
-    }
-    rules[key] = input[key] === true;
-  }
-  for (const [key, min, max] of [
-    ["greatPowerThreshold", 1, 36],
-    ["smallCountryThreshold", 1, 36],
-    ["eightDiceCountLimitValue", 1, 36],
-  ] as const) {
-    if (input[key] !== undefined) {
-      const number = Number(input[key]);
-      if (!Number.isInteger(number) || number < min || number > max) {
-        throw new HttpError("ルール設定が正しくありません。", 400);
-      }
-      rules[key] = number;
-    }
-  }
-  return rules;
-}
-
-async function readJson(request: Request): Promise<Record<string, unknown>> {
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 16_384) {
-    throw new HttpError("リクエストが大きすぎます。", 413);
-  }
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    throw new HttpError("JSON形式のリクエストが必要です。", 400);
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new HttpError("リクエスト形式が正しくありません。", 400);
-  }
-  return value as Record<string, unknown>;
 }
 
 function randomRoomCode(): string {
@@ -283,70 +159,6 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   }
 
   throw new HttpError("APIが見つかりません。", 404);
-}
-
-export class RoomDirectory extends DurableObject<Env> {
-  private readonly rooms = this.ctx.storage;
-
-  async listRooms(): Promise<
-    Array<{ roomId: string; players: PlayerInfo[]; playerCount: number }>
-  > {
-    const entries = await this.rooms.list<{
-      roomId: string;
-      players: PlayerInfo[];
-      started: boolean;
-      finished: boolean;
-      lastActivity: number;
-    }>({ prefix: "room:" });
-    const now = Date.now();
-    const active = Array.from(entries.values())
-      .filter(
-        (room) =>
-          room.started &&
-          !room.finished &&
-          now - room.lastActivity < ROOM_TTL_MS,
-      )
-      .map((room) => ({
-        roomId: room.roomId,
-        players: room.players,
-        playerCount: room.players.length,
-      }));
-    return active;
-  }
-
-  async reserveRoom(roomId: string): Promise<boolean> {
-    const key = `room:${roomId}`;
-    if (await this.rooms.get(key)) return false;
-    await this.rooms.put(key, {
-      roomId,
-      players: [],
-      started: false,
-      finished: false,
-      lastActivity: Date.now(),
-    });
-    return true;
-  }
-
-  async updateRoom(
-    roomId: string,
-    room: Pick<RoomState, "players" | "started" | "lastActivity"> & {
-      finished?: boolean;
-    },
-  ): Promise<void> {
-    const key = `room:${roomId}`;
-    if (!(await this.rooms.get(key))) return;
-    await this.rooms.put(key, {
-      roomId,
-      players: room.players.map(({ id, name }) => ({ id, name })),
-      started: room.started,
-      finished: room.finished ?? false,
-      lastActivity: room.lastActivity,
-    });
-  }
-
-  async removeRoom(roomId: string): Promise<void> {
-    await this.rooms.delete(`room:${roomId}`);
-  }
 }
 
 export class MyDurableObject extends DurableObject<Env> {

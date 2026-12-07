@@ -1,4 +1,4 @@
-import { GAME_CONFIG, RENDER_CONFIG, UI_CONFIG } from "../config/index.js";
+import { GAME_CONFIG, RENDER_CONFIG } from "../config/index.js";
 import { Player } from "../models/Player.js";
 import { Territory } from "../models/Territory.js";
 import { MapGenerator } from "./MapGenerator.js";
@@ -7,6 +7,7 @@ import {
   getStandardCpuPlayerPowers,
   getStandardCpuTurnAwarePowers,
 } from "../ai/StandardCpu.js";
+import { BattleService } from "./BattleService.js";
 
 const INITIAL_TERRITORY_SWAP_CANDIDATES = 48;
 const MAX_INITIAL_TERRITORY_SWAP_PASSES = 2;
@@ -59,9 +60,11 @@ export class GameController {
     this.onBattleEnd = null;
     this.resolveBattlesImmediately = resolveBattlesImmediately;
     this.random = random;
+    this.battleService = new BattleService(this);
   }
 
   startGame(numPlayers, rules, playerNames = [], playerTypes = []) {
+    this.cancelPendingBattleTimers();
     this.rules = rules;
     const setup = GAME_CONFIG.playerSetupMap[numPlayers];
     if (!setup) {
@@ -464,80 +467,16 @@ export class GameController {
     );
   }
 
+  cancelPendingBattleTimers() {
+    this.battleService.cancelPendingTimers();
+  }
+
   initiateBattle(source, target) {
-    this.phase = "battling";
-    this.selectedTerritoryId = null;
-    if (this.onBattleStart) {
-      this.onBattleStart(
-        source,
-        target,
-        this.players[source.owner],
-        this.players[target.owner],
-      );
-    }
-
-    if (this.resolveBattlesImmediately) {
-      this.resolveBattle(source, target);
-      return;
-    }
-
-    setTimeout(
-      () => this.resolveBattle(source, target),
-      UI_CONFIG.battleAnimationMs,
-    );
+    this.battleService.initiate(source, target);
   }
 
   resolveBattle(source, target) {
-    const atkRoll = this.rollDice(source.dice);
-    const defRoll = this.rollDice(target.dice);
-
-    let resultType = "";
-    if (atkRoll > defRoll) {
-      resultType = "win";
-      target.owner = source.owner;
-      target.dice = source.dice - 1;
-      source.dice = 1;
-      if (
-        this.rules.greatPower &&
-        this.getMaxConnected(source.owner) >= this.rules.greatPowerThreshold
-      ) {
-        this.getOwnedTerritories(source.owner).forEach((t) => {
-          if (t.dice > GAME_CONFIG.greatPowerMaxDicePerTerritory) {
-            t.dice = GAME_CONFIG.greatPowerMaxDicePerTerritory;
-          }
-        });
-      }
-      this.enforceEightDiceAdjacentLimit(source.owner);
-    } else if (atkRoll === defRoll) {
-      resultType = "draw";
-      source.dice = Math.max(1, Math.floor(source.dice / 2));
-      target.dice = Math.max(1, Math.floor(target.dice / 2));
-    } else {
-      resultType = "lose";
-      source.dice = Math.max(1, Math.ceil(source.dice / 2));
-    }
-
-    // onBattleEndをasync対応 - 非同期コールバックでも動作するように
-    if (this.onBattleEnd) {
-      const callback = this.onBattleEnd;
-      const params = [atkRoll, defRoll, resultType];
-      Promise.resolve(callback(...params)).catch(err => {
-        console.error('Battle end callback error:', err);
-      });
-    }
-
-    const finishBattle = () => {
-      this.phase = "playing";
-      this.checkWinCondition();
-      this.notifyStateChange();
-    };
-
-    if (this.resolveBattlesImmediately) {
-      finishBattle();
-      return;
-    }
-
-    setTimeout(finishBattle, UI_CONFIG.battleResultDisplayMs);
+    this.battleService.resolve(source, target);
   }
 
   endTurn() {
@@ -676,6 +615,7 @@ export class GameController {
   }
 
   applySnapshot(snapshot) {
+    this.cancelPendingBattleTimers();
     this.players = (snapshot.players || []).map(p => Player.deserialize(p));
     this.territories = (snapshot.territories || []).map(t => Territory.deserialize(t));
     this.hexGrid = snapshot.hexGrid || [];

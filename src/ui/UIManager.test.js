@@ -61,6 +61,35 @@ describe("UIManager game result screen", () => {
   });
 });
 
+describe("UIManager safe text rendering", () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div id="turn-info"></div>
+      <div id="player-stats"></div>
+      <button id="end-turn-btn"></button>
+    `;
+  });
+
+  it("renders untrusted names as text instead of HTML", () => {
+    const ui = new UIManager();
+    const hostileName = '<img src=x onerror="window.__xss=true">';
+    const state = {
+      phase: "playing",
+      currentPlayerIndex: 0,
+      players: [{ id: 0, name: hostileName, color: "red" }],
+      rules: {},
+      getOwnedTerritories: () => [{ owner: 0, dice: 2 }],
+      getMaxConnected: () => 1,
+    };
+
+    ui.updateGameState(state, vi.fn(), false);
+
+    expect(document.querySelector("#turn-info").textContent).toContain(hostileName);
+    expect(document.querySelector("#player-stats img")).toBeNull();
+    expect(document.querySelector("#player-stats").textContent).toContain(hostileName);
+  });
+});
+
 describe("UIManager room code copy status", () => {
   it("announces copy success and failure with matching status colors", () => {
     document.body.innerHTML = '<p id="room-code-copy-status"></p>';

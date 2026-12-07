@@ -1,11 +1,11 @@
-import { UI_CONFIG, CONFIG } from "./config/index.js";
 import { GameController } from "./core/GameController.js";
 import { MapGenerator } from "./core/MapGenerator.js";
 import { OnlineGameSession } from "./core/OnlineGameSession.js";
 import { Renderer } from "./core/Renderer.js";
 import { UIManager } from "./ui/UIManager.js";
 import { InputHandler } from "./input/InputHandler.js";
-import { chooseStandardCpuAction } from "./ai/StandardCpu.js";
+import { CpuTurnController } from "./app/CpuTurnController.js";
+import { showBattleStart, showBattleEnd } from "./app/BattlePresentation.js";
 
 // ゲームインスタンスの初期化
 const canvas = document.getElementById("gameCanvas");
@@ -14,13 +14,13 @@ const renderer = new Renderer("gameCanvas", game);
 const ui = new UIManager();
 const inputHandler = new InputHandler(canvas, renderer, game);
 const onlineSession = new OnlineGameSession(game);
+const cpuTurnController = new CpuTurnController(game, {
+  getMode: () => currentMode,
+});
 
 // ゲームモードの状態管理
 let currentMode = "local";
 let spectatorRefreshTimer = null;
-let cpuTurnTimer = null;
-let cpuActionsThisTurn = 0;
-let cpuTurnPlayerId = null;
 
 /**
  * 現在のルール設定を読み取る
@@ -68,10 +68,7 @@ function saveGameResult(status) {
 function returnToStartScreen() {
   window.clearInterval(spectatorRefreshTimer);
   spectatorRefreshTimer = null;
-  window.clearTimeout(cpuTurnTimer);
-  cpuTurnTimer = null;
-  cpuTurnPlayerId = null;
-  cpuActionsThisTurn = 0;
+  cpuTurnController.cancel();
   if (currentMode === "online" || currentMode === "spectator")
     onlineSession.end("オンラインセッションを終了しました。");
   currentMode = "local";
@@ -101,57 +98,6 @@ function startLocalGame(playerCount, cpuCount = 0) {
   renderer.start();
 }
 
-function scheduleCpuTurn(state) {
-  const player = state.players[state.currentPlayerIndex];
-  if (
-    currentMode !== "local" ||
-    state.phase !== "playing"
-  ) {
-    cpuTurnPlayerId = null;
-    cpuActionsThisTurn = 0;
-    return;
-  }
-  if (!player?.isAI) {
-    cpuTurnPlayerId = null;
-    cpuActionsThisTurn = 0;
-    return;
-  }
-  if (cpuTurnTimer !== null) {
-    return;
-  }
-
-  if (cpuTurnPlayerId !== player.id) {
-    cpuTurnPlayerId = player.id;
-    cpuActionsThisTurn = 0;
-  }
-
-  cpuTurnTimer = window.setTimeout(() => {
-    cpuTurnTimer = null;
-    if (
-      currentMode !== "local" ||
-      game.phase !== "playing" ||
-      game.currentPlayerIndex !== player.id
-    ) {
-      return;
-    }
-
-    if (cpuActionsThisTurn >= 40) {
-      game.endTurn();
-      return;
-    }
-    cpuActionsThisTurn++;
-    const action = chooseStandardCpuAction(game, player.id);
-    if (action.type === "attack") {
-      game.initiateBattle(
-        game.territories[action.sourceTerritoryId],
-        game.territories[action.targetTerritoryId],
-      );
-    } else {
-      game.endTurn();
-    }
-  }, 350);
-}
-
 /**
  * オンラインゲームを開始
  */
@@ -173,33 +119,21 @@ game.onStateChange = (state) => {
       ["host", "player"].includes(onlineSession.role) &&
       onlineSession.localPlayerId === state.currentPlayerIndex);
   ui.updateGameState(state, returnToStartScreen, canEndTurn);
-  scheduleCpuTurn(state);
+  cpuTurnController.schedule(state);
 };
 
 /**
  * 戦闘開始ハンドラ（ローカル）
  */
 game.onBattleStart = (source, target, attacker, defender) => {
-  ui.setEndTurnAvailability(false);
-  ui.showBattleStart(
-    source,
-    target,
-    attacker,
-    defender,
-    CONFIG.ui.battleAnimationMs,
-  );
+  showBattleStart(ui, { source, target, attacker, defender });
 };
 
 /**
  * 戦闘終了ハンドラ（ローカル）
  */
 game.onBattleEnd = (attackerScore, defenderScore, resultType) => {
-  ui.showBattleEnd(
-    attackerScore,
-    defenderScore,
-    resultType,
-    CONFIG.ui.battleResultDisplayMs,
-  );
+  showBattleEnd(ui, { attackerScore, defenderScore, resultType });
 };
 
 /**
@@ -208,32 +142,14 @@ game.onBattleEnd = (attackerScore, defenderScore, resultType) => {
 onlineSession.onLobbyChange = (lobby) => ui.showOnlineLobby(lobby);
 onlineSession.onGameStart = startOnlineGame;
 
-/**
- * オンライン戦闘開始ハンドラ
- * ローカルのonBattleStartと処理が重複しているため、共通化できる
- */
+/** オンライン戦闘開始ハンドラ */
 onlineSession.onBattleStart = (battle) => {
-  ui.setEndTurnAvailability(false);
-  ui.showBattleStart(
-    battle.source,
-    battle.target,
-    battle.attacker,
-    battle.defender,
-    CONFIG.ui.battleAnimationMs,
-  );
+  showBattleStart(ui, battle);
 };
 
-/**
- * オンライン戦闘終了ハンドラ
- * ローカルのonBattleEndと処理が重複しているため、共通化できる
- */
+/** オンライン戦闘終了ハンドラ */
 onlineSession.onBattleEnd = (battle) => {
-  ui.showBattleEnd(
-    battle.attackerScore,
-    battle.defenderScore,
-    battle.resultType,
-    CONFIG.ui.battleResultDisplayMs,
-  );
+  showBattleEnd(ui, battle);
 };
 
 onlineSession.onGameEnded = () => {
