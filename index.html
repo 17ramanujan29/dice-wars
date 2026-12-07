@@ -131,7 +131,7 @@
             for="local-cpu-count"
             class="block text-left text-gray-300 mb-2"
           >
-            CPUの人数（人間プレイヤーを1人以上含めてください）
+            CPUの人数（全員CPUにするとCPU同士の対戦を観戦できます）
           </label>
           <select
             id="local-cpu-count"
@@ -141,6 +141,7 @@
             <option value="1">1人</option>
             <option value="2">2人</option>
             <option value="3">3人</option>
+            <option value="4">4人</option>
           </select>
           <button
             id="open-settings-btn"
@@ -394,6 +395,22 @@
             id="latter-handicap-rule-2"
             class="w-6 h-6 cursor-pointer accent-orange-500 rule-toggle disabled:opacity-50 disabled:cursor-not-allowed"
             data-rule="latterBonusDice2"
+          />
+        </div>
+        <div
+          class="flex items-center justify-between mb-4 p-3 bg-gray-900 rounded"
+        >
+          <label
+            for="cpu-balanced-initial-bonus-rule"
+            class="text-white font-bold cursor-pointer"
+            title="CPUの初期2行動を手番順に試行評価し、全体の初期ダイス総数を保ってプレイヤー間で移動します。従来の後手ボーナスとは併用されません。"
+            >CPU評価による初期バランス</label
+          >
+          <input
+            type="checkbox"
+            id="cpu-balanced-initial-bonus-rule"
+            class="w-6 h-6 cursor-pointer accent-green-500 rule-toggle disabled:opacity-50 disabled:cursor-not-allowed"
+            data-rule="cpuBalancedInitialBonus"
           />
         </div>
         <div

@@ -12,7 +12,7 @@ export class MapGenerator {
      * @param {number} numTerritories - 生成する領土数
      * @returns {{ grid: Array, territories: Territory[] }}
      */
-    static generate(numTerritories) {
+    static generate(numTerritories, random = Math.random) {
         let hexGrid = [];
         let territories = [];
         let mapSuccess = false;
@@ -23,7 +23,7 @@ export class MapGenerator {
             let mapFailed = false;
 
             for (let tId = 0; tId < numTerritories; tId++) {
-                if (!MapGenerator.createSingleTerritory(hexGrid, territories, tId, numTerritories)) {
+                if (!MapGenerator.createSingleTerritory(hexGrid, territories, tId, numTerritories, random)) {
                     mapFailed = true; 
                     break;
                 }
@@ -56,9 +56,9 @@ export class MapGenerator {
      * @param {number} numTerritories - 総領土数（デバッグ用）
      * @returns {boolean} 作成成功かどうか
      */
-    static createSingleTerritory(hexGrid, territories, tId) {
+    static createSingleTerritory(hexGrid, territories, tId, numTerritories, random = Math.random) {
         for (let attempt = 0; attempt < GAME_CONFIG.mapGenerationMaxRetries; attempt++) {
-            const seed = MapGenerator.findSeed(hexGrid, tId);
+            const seed = MapGenerator.findSeed(hexGrid, tId, random);
             if (!seed) return false;
 
             let tempHexes = [{ c: seed.col, r: seed.row }];
@@ -66,7 +66,7 @@ export class MapGenerator {
 
             let trapped = false;
             while (tempHexes.length < GAME_CONFIG.targetHexesPerTerritory) {
-                const next = MapGenerator.findNextNeighbor(hexGrid, tempHexes);
+                const next = MapGenerator.findNextNeighbor(hexGrid, tempHexes, random);
                 if (!next) { trapped = true; break; }
                 MapGenerator.setHexActive(hexGrid, next.col, next.row, tId, true);
                 tempHexes.push({ c: next.col, r: next.row });
@@ -89,7 +89,7 @@ export class MapGenerator {
      * @param {number} tId - 領土ID
      * @returns {{col: number, row: number} | null}
      */
-    static findSeed(hexGrid, tId) {
+    static findSeed(hexGrid, tId, random = Math.random) {
         if (tId === 0) {
             return { 
                 col: Math.floor(GAME_CONFIG.gridWidth / 2), 
@@ -121,7 +121,7 @@ export class MapGenerator {
                 }
             }
         }
-        return available.length ? available[Math.floor(Math.random() * available.length)] : null;
+        return available.length ? available[Math.floor(random() * available.length)] : null;
     }
 
     /**
@@ -130,7 +130,7 @@ export class MapGenerator {
      * @param {Array} tempHexes - 現在の一時的な hexes
      * @returns {{col: number, row: number} | null}
      */
-    static findNextNeighbor(hexGrid, tempHexes) {
+    static findNextNeighbor(hexGrid, tempHexes, random = Math.random) {
         const potential = [];
         const seen = new Set();
         for (let h of tempHexes) {
@@ -151,7 +151,7 @@ export class MapGenerator {
                 }
             }
         }
-        return potential.length ? potential[Math.floor(Math.random() * potential.length)] : null;
+        return potential.length ? potential[Math.floor(random() * potential.length)] : null;
     }
 
     /**

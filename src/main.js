@@ -288,7 +288,7 @@ function setupEventListeners() {
       const playerCount = parseInt(event.currentTarget.dataset.players, 10);
       const cpuCount = Math.min(
         parseInt(document.getElementById("local-cpu-count").value, 10),
-        playerCount - 1,
+        playerCount,
       );
       document.getElementById("local-cpu-count").value = String(cpuCount);
       startLocalGame(playerCount, cpuCount);
@@ -488,6 +488,16 @@ function setupRuleSync() {
   ui.eightDiceCountLimitCb.addEventListener("change", (event) =>
     ui.syncRuleToggleInput(event.target, ui.eightDiceCountLimitInput),
   );
+  ui.cpuBalancedInitialBonusCb.addEventListener("change", () => {
+    if (!ui.cpuBalancedInitialBonusCb.checked) return;
+    ui.latterBonusDiceCb.checked = false;
+    ui.latterBonusDice2Cb.checked = false;
+  });
+  [ui.latterBonusDiceCb, ui.latterBonusDice2Cb].forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) ui.cpuBalancedInitialBonusCb.checked = false;
+    });
+  });
 }
 
 /**

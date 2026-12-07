@@ -26,6 +26,9 @@ export class UIManager {
     this.smallCountryThresholdInput = document.getElementById("small-country-threshold");
     this.latterBonusDiceCb = document.getElementById("latter-handicap-rule");
     this.latterBonusDice2Cb = document.getElementById("latter-handicap-rule-2");
+    this.cpuBalancedInitialBonusCb = document.getElementById(
+      "cpu-balanced-initial-bonus-rule",
+    );
     this.eightDiceAdjacentLimitCb = document.getElementById("eight-dice-adjacent-limit-rule");
     this.eightDiceCountLimitCb = document.getElementById("eight-dice-count-limit-rule");
     this.eightDiceCountLimitInput = document.getElementById("eight-dice-count-limit");
@@ -74,6 +77,7 @@ export class UIManager {
         !editable || !this.smallCountryRuleCb.checked;
       this.latterBonusDiceCb.disabled = !editable;
       this.latterBonusDice2Cb.disabled = !editable;
+      this.cpuBalancedInitialBonusCb.disabled = !editable;
       this.eightDiceCountLimitInput.disabled =
         !editable || !this.eightDiceCountLimitCb.checked;
     } else {
@@ -81,6 +85,7 @@ export class UIManager {
       this.smallCountryThresholdInput.disabled = !editable;
       this.latterBonusDiceCb.disabled = !editable;
       this.latterBonusDice2Cb.disabled = !editable;
+      this.cpuBalancedInitialBonusCb.disabled = !editable;
       this.eightDiceCountLimitInput.disabled = !editable;
     }
   }
@@ -103,6 +108,10 @@ export class UIManager {
       }
       if (this.rules.latterBonusDice2 !== undefined) {
         this.latterBonusDice2Cb.checked = this.rules.latterBonusDice2;
+      }
+      if (this.rules.cpuBalancedInitialBonus !== undefined) {
+        this.cpuBalancedInitialBonusCb.checked =
+          this.rules.cpuBalancedInitialBonus;
       }
       if (this.rules.eightDiceAdjacentLimit !== undefined) {
         this.eightDiceAdjacentLimitCb.checked = this.rules.eightDiceAdjacentLimit;
@@ -361,6 +370,10 @@ export class UIManager {
       }
       if (this.rules.latterBonusDice2 !== undefined) {
         this.latterBonusDice2Cb.checked = this.rules.latterBonusDice2;
+      }
+      if (this.rules.cpuBalancedInitialBonus !== undefined) {
+        this.cpuBalancedInitialBonusCb.checked =
+          this.rules.cpuBalancedInitialBonus;
       }
       if (this.rules.eightDiceAdjacentLimit !== undefined) {
         this.eightDiceAdjacentLimitCb.checked = this.rules.eightDiceAdjacentLimit;

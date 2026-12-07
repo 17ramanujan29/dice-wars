@@ -1,21 +1,13 @@
 import { GAME_CONFIG } from "../config/index.js";
+import { CPU_PROFILE_WEIGHTS } from "./cpu-profile.js";
 
 export const STANDARD_CPU_PROFILE = Object.freeze({
   name: "standard",
-  weights: Object.freeze({
-    die: 1,
-    territoryControl: 1.25,
-    reinforcement: 0.6,
-    reinforcementAttribution: 0.5,
-    attackOpportunity: 0.25,
-    threatFocus: 0.6,
-    opponentImpact: 0.7,
-    passAttractiveness: 0.35,
-    survivalValue: 1,
-  }),
+  weights: CPU_PROFILE_WEIGHTS,
 });
 
 const MAX_FULLY_EVALUATED_ATTACKS = 1;
+const MAX_BALANCE_ACTIONS_PER_TURN = 2;
 const combatProbabilityCache = new Map();
 const reinforcementCache = new WeakMap();
 
@@ -268,14 +260,203 @@ function getTerritoryRisk(game, territories, profile) {
   return riskByTerritory;
 }
 
+function getTerritoryAdjacency(game, territories) {
+  const adjacency = new Map(territories.map((territory) => [territory.id, []]));
+  for (let first = 0; first < territories.length; first++) {
+    for (let second = first + 1; second < territories.length; second++) {
+      if (!game.areAdjacent(territories[first], territories[second])) continue;
+      adjacency.get(territories[first].id).push(territories[second].id);
+      adjacency.get(territories[second].id).push(territories[first].id);
+    }
+  }
+  return adjacency;
+}
+
+function getConnectedComponents(territoryIds, adjacency, excludedId = null) {
+  const remaining = new Set(
+    territoryIds.filter((territoryId) => territoryId !== excludedId),
+  );
+  const components = [];
+  while (remaining.size > 0) {
+    const first = remaining.values().next().value;
+    const queue = [first];
+    const component = [];
+    remaining.delete(first);
+    while (queue.length > 0) {
+      const current = queue.pop();
+      component.push(current);
+      for (const neighbor of adjacency.get(current) || []) {
+        if (!remaining.has(neighbor)) continue;
+        remaining.delete(neighbor);
+        queue.push(neighbor);
+      }
+    }
+    components.push(component);
+  }
+  return components;
+}
+
+function getPlayerGraphAnalysis(
+  game,
+  territories,
+  playerId,
+  adjacency = getTerritoryAdjacency(game, territories),
+) {
+  const owned = getOwned(territories, playerId);
+  const territoriesById = new Map(
+    territories.map((territory) => [territory.id, territory]),
+  );
+  const ownedIds = owned.map((territory) => territory.id);
+  const components = getConnectedComponents(ownedIds, adjacency);
+  const maxConnected = components.reduce(
+    (maximum, component) => Math.max(maximum, component.length),
+    0,
+  );
+  const bottleneckByTerritory = new Map();
+  for (const territory of owned) {
+    const without = getConnectedComponents(
+      ownedIds,
+      adjacency,
+      territory.id,
+    );
+    const maxWithout = without.reduce(
+      (maximum, component) => Math.max(maximum, component.length),
+      0,
+    );
+    const addedComponents = Math.max(0, without.length - components.length);
+    bottleneckByTerritory.set(
+      territory.id,
+      Math.max(
+        0,
+        maxConnected / Math.max(1, owned.length) -
+          maxWithout / Math.max(1, owned.length - 1),
+      ) +
+        addedComponents / Math.max(1, owned.length),
+    );
+  }
+
+  const maxDegree = Math.max(
+    1,
+    ...[...adjacency.values()].map((neighbors) => neighbors.length),
+  );
+  const maxConnectedRatio = maxConnected / Math.max(1, owned.length);
+  const boundaryEdges = owned.reduce(
+    (total, territory) =>
+      total +
+      (adjacency.get(territory.id) || []).filter(
+        (neighborId) => territoriesById.get(neighborId)?.owner !== playerId,
+      ).length,
+    0,
+  );
+  const internalEdges = owned.reduce(
+    (total, territory) =>
+      total +
+      (adjacency.get(territory.id) || []).filter(
+        (neighborId) => territoriesById.get(neighborId)?.owner === playerId,
+      ).length,
+    0,
+  ) / 2;
+  const isolatedTerritories = components.reduce(
+    (total, component) => total + (component.length === 1 ? 1 : 0),
+    0,
+  );
+  const routesByTerritory = new Map();
+  const frontierByTerritory = new Map();
+
+  for (const territory of owned) {
+    const enemyNeighbors = (adjacency.get(territory.id) || [])
+      .map((neighborId) => territoriesById.get(neighborId))
+      .filter((neighbor) => neighbor && neighbor.owner !== playerId);
+    frontierByTerritory.set(
+      territory.id,
+      enemyNeighbors.length / Math.max(1, adjacency.get(territory.id).length),
+    );
+    const reachableBeyondBoundary = new Set();
+    let routeValue = 0;
+    if (territory.dice > GAME_CONFIG.minDiceToAttack) {
+      for (const enemy of enemyNeighbors) {
+        const win = getBattleOutcomeProbabilities(
+          territory.dice,
+          enemy.dice,
+        ).win;
+        for (const nextId of adjacency.get(enemy.id) || []) {
+          const next = territoriesById.get(nextId);
+          if (
+            !next ||
+            next.owner === playerId ||
+            next.id === enemy.id ||
+            enemyNeighbors.some((neighbor) => neighbor.id === next.id)
+          ) {
+            continue;
+          }
+          if (reachableBeyondBoundary.has(next.id)) continue;
+          reachableBeyondBoundary.add(next.id);
+          routeValue += win / Math.max(1, next.dice);
+        }
+      }
+    }
+    routesByTerritory.set(
+      territory.id,
+      Math.min(1, routeValue / Math.max(1, territories.length)),
+    );
+  }
+
+  return {
+    adjacency,
+    owned,
+    components,
+    maxConnected,
+    maxConnectedRatio,
+    componentCount: components.length,
+    isolatedTerritories,
+    boundaryEdges,
+    internalEdges,
+    bottleneckByTerritory,
+    frontierByTerritory,
+    routesByTerritory,
+    centralityByTerritory: new Map(
+      owned.map((territory) => [
+        territory.id,
+        (adjacency.get(territory.id)?.length || 0) / maxDegree,
+      ]),
+    ),
+  };
+}
+
+export function getPlayerBoardFeatures(game, playerId) {
+  const graph = getPlayerGraphAnalysis(game, game.territories, playerId);
+  const ownedCount = graph.owned.length;
+  return {
+    territoryCount: ownedCount,
+    totalDice: graph.owned.reduce((total, territory) => total + territory.dice, 0),
+    maxConnected: graph.maxConnected,
+    maxConnectedRatio: graph.maxConnectedRatio,
+    componentCount: graph.componentCount,
+    isolatedTerritories: graph.isolatedTerritories,
+    boundaryEdges: graph.boundaryEdges,
+    internalEdges: graph.internalEdges,
+    boundaryRatio:
+      graph.boundaryEdges /
+      Math.max(1, graph.boundaryEdges + graph.internalEdges * 2),
+    bottleneckTerritories: [...graph.bottleneckByTerritory.values()].filter(
+      (value) => value > 0,
+    ).length,
+    attackRouteValue: [...graph.routesByTerritory.values()].reduce(
+      (total, value) => total + value,
+      0,
+    ),
+  };
+}
+
 function getPlayerTerritoryValues(
   game,
   territories,
   playerId,
   profile,
   risks = getTerritoryRisk(game, territories, profile),
+  graph = getPlayerGraphAnalysis(game, territories, playerId),
 ) {
-  const owned = getOwned(territories, playerId);
+  const { owned } = graph;
   const expectedDistributions = getExpectedReinforcementDistribution(
     game,
     playerId,
@@ -332,16 +513,44 @@ function getPlayerTerritoryValues(
         (1 - profile.weights.reinforcementAttribution) +
       (connectivityValue.get(territory.id) || 0) *
         profile.weights.reinforcementAttribution;
+    const geographyValue =
+      (graph.bottleneckByTerritory.get(territory.id) || 0) *
+        profile.weights.bottleneck *
+        survival +
+      (graph.frontierByTerritory.get(territory.id) || 0) *
+        profile.weights.frontier *
+        (1 - 2 * (risks.get(territory.id) || 0)) +
+      (graph.centralityByTerritory.get(territory.id) || 0) *
+        profile.weights.centrality *
+        survival +
+      (graph.routesByTerritory.get(territory.id) || 0) *
+        profile.weights.attackRoute *
+        survival;
     values.set(
       territory.id,
-      defenseValue * survival + offenseValue + reinforcement * survival,
+      defenseValue * survival +
+        offenseValue +
+        reinforcement * survival +
+        geographyValue,
     );
+  }
+
+  const cohesionValue =
+    (graph.maxConnectedRatio -
+      (graph.componentCount - 1) / Math.max(1, owned.length)) *
+    profile.weights.cohesion;
+  if (owned.length > 0 && cohesionValue !== 0) {
+    const share = cohesionValue / owned.length;
+    for (const territory of owned) {
+      values.set(territory.id, values.get(territory.id) + share);
+    }
   }
   return values;
 }
 
 function getPlayerEvaluation(game, territories, profile) {
   const risks = getTerritoryRisk(game, territories, profile);
+  const adjacency = getTerritoryAdjacency(game, territories);
   const territoryValues = game.players.map((player) =>
     getPlayerTerritoryValues(
       game,
@@ -349,12 +558,96 @@ function getPlayerEvaluation(game, territories, profile) {
       player.id,
       profile,
       risks,
+      getPlayerGraphAnalysis(game, territories, player.id, adjacency),
     ),
   );
   const powers = territoryValues.map((values) =>
     [...values.values()].reduce((sum, value) => sum + value, 0),
   );
   return { powers, territoryValues };
+}
+
+export function getStandardCpuPlayerPowers(
+  game,
+  profile = STANDARD_CPU_PROFILE,
+) {
+  return getPlayerEvaluation(game, game.territories, profile).powers;
+}
+
+const INITIAL_BALANCE_ROLLOUTS = 2;
+
+export function getStandardCpuTurnAwarePowers(
+  game,
+  startingPlayerId = game.currentPlayerIndex,
+  profile = STANDARD_CPU_PROFILE,
+) {
+  const playerCount = game.players.length;
+  const totalPowers = Array(playerCount).fill(0);
+
+  for (let rollout = 0; rollout < INITIAL_BALANCE_ROLLOUTS; rollout++) {
+    let board = makeBoard(game, new Map());
+    let gameOver = false;
+
+    for (let offset = 0; offset < playerCount; offset++) {
+      let randomState =
+        ((rollout + 1) * 104729 + (offset + 1) * 13007) % 2147483647;
+      const random = () => {
+        randomState = (randomState * 48271) % 2147483647;
+        return randomState / 2147483647;
+      };
+      const playerId = (startingPlayerId + offset) % playerCount;
+      if (getOwned(board.territories, playerId).length === 0) continue;
+
+      let turnEnded = false;
+      for (
+        let actionCount = 0;
+        actionCount < MAX_BALANCE_ACTIONS_PER_TURN;
+        actionCount++
+      ) {
+        const turn = Object.create(board);
+        turn.currentPlayerIndex = playerId;
+        turn.phase = "playing";
+        const action = chooseStandardCpuAction(turn, playerId, profile);
+        if (action.type !== "attack") {
+          turnEnded = true;
+          break;
+        }
+
+        const source = turn.territories[action.sourceTerritoryId];
+        const target = turn.territories[action.targetTerritoryId];
+        const probabilities = getBattleOutcomeProbabilities(source.dice, target.dice);
+        const draw = random();
+        const outcome =
+          draw < probabilities.win
+            ? "win"
+            : draw < probabilities.win + probabilities.draw
+              ? "draw"
+              : "loss";
+        board = applyBattleOutcome(turn, source.id, target.id, outcome);
+
+        gameOver =
+          new Set(board.territories.map((territory) => territory.owner)).size <= 1;
+        if (gameOver) break;
+      }
+
+      if (gameOver) break;
+      if (!turnEnded && getOwned(board.territories, playerId).length > 0) {
+        turnEnded = true;
+      }
+      if (turnEnded) {
+        const reinforcedBoard = makeBoard(board, new Map());
+        reinforcedBoard.random = random;
+        reinforcedBoard.distributeReinforcements(playerId);
+        board = reinforcedBoard;
+      }
+    }
+
+    getStandardCpuPlayerPowers(board, profile).forEach((power, id) => {
+      totalPowers[id] += power / INITIAL_BALANCE_ROLLOUTS;
+    });
+  }
+
+  return totalPowers;
 }
 
 function getThreatWeights(powers, playerId, focus) {

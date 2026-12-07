@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { GameController } from './GameController.js';
 import { getValidNeighbors } from '../utils/hexUtils.js';
+import {
+  getStandardCpuPlayerPowers,
+  getStandardCpuTurnAwarePowers,
+} from '../ai/StandardCpu.js';
+
+function createSeededRandom(seed) {
+  let state = seed;
+  return () => {
+    state = (state * 16807) % 2147483647;
+    return (state - 1) / 2147483646;
+  };
+}
 
 describe('GameController initial dice assignment', () => {
   it('keeps each territory between 2 and 5 even after latter bonuses are applied', () => {
@@ -19,6 +31,114 @@ describe('GameController initial dice assignment', () => {
 
     expect(diceValues.every((dice) => dice >= 2 && dice <= 5)).toBe(true);
   });
+
+  it('starts a game with CPU-balanced initial bonuses enabled', () => {
+    const game = new GameController();
+
+    game.startGame(2, {
+      cpuBalancedInitialBonus: true,
+      latterBonusDice: true,
+      latterBonusDice2: true,
+    });
+
+    expect(game.territories).toHaveLength(18);
+    expect(
+      game.territories.every(
+        (territory) => territory.dice >= 2 && territory.dice <= 5,
+      ),
+    ).toBe(true);
+  });
+
+  it('uses CPU evaluation to reduce initial player power variance', () => {
+    const game = new GameController();
+    game.players = [{ id: 0 }, { id: 1 }];
+    game.rules = { cpuBalancedInitialBonus: true };
+    game.territories = [
+      { id: 0, owner: 0, dice: 2 },
+      { id: 1, owner: 0, dice: 2 },
+      { id: 2, owner: 1, dice: 3 },
+      { id: 3, owner: 1, dice: 3 },
+    ];
+    game.areAdjacent = () => false;
+
+    const before = getStandardCpuTurnAwarePowers(game);
+    const beforeDifference = Math.abs(before[0] - before[1]);
+
+    game.applyCpuBalancedInitialBonus();
+
+    const after = getStandardCpuTurnAwarePowers(game);
+    const afterDifference = Math.abs(after[0] - after[1]);
+
+    expect(afterDifference).toBeLessThan(beforeDifference);
+    expect(game.territories.every((territory) => territory.dice <= 5)).toBe(true);
+    expect(game.territories.slice(0, 2).some((territory) => territory.dice > 2)).toBe(true);
+  });
+
+  it('does not also apply fixed latter-player bonuses when CPU balancing is enabled', () => {
+    const game = new GameController();
+    game.players = [{ id: 0 }, { id: 1 }];
+    game.rules = {
+      cpuBalancedInitialBonus: true,
+      latterBonusDice: true,
+      latterBonusDice2: true,
+    };
+    game.territories = Array.from({ length: 18 }, (_, id) => ({
+      id,
+      owner: id < 9 ? 0 : 1,
+      dice: 0,
+    }));
+    game.areAdjacent = () => false;
+    game.distributeTerritoriesAndDice(30);
+
+    const totalDice = game.territories.reduce(
+      (total, territory) => total + territory.dice,
+      0,
+    );
+    expect(totalDice).toBe(60);
+    expect(game.territories.every((territory) => territory.dice >= 2)).toBe(true);
+    expect(game.territories.every((territory) => territory.dice <= 5)).toBe(true);
+  });
+
+  it('reproduces the initial map and dice when given the same random seed', () => {
+    const first = new GameController({ random: createSeededRandom(42) });
+    const second = new GameController({ random: createSeededRandom(42) });
+    const rules = { cpuBalancedInitialBonus: true };
+
+    first.startGame(2, rules);
+    second.startGame(2, rules);
+
+    const snapshot = (game) =>
+      game.territories.map((territory) => ({
+        owner: territory.owner,
+        dice: territory.dice,
+        hexes: territory.hexes,
+      }));
+    expect(snapshot(first)).toEqual(snapshot(second));
+  });
+
+  it('balances initial territory ownership without changing player territory counts', () => {
+    const game = new GameController({ random: createSeededRandom(17) });
+    game.players = [{ id: 0 }, { id: 1 }];
+    game.currentPlayerIndex = 0;
+    game.rules = {};
+    game.territories = Array.from({ length: 8 }, (_, id) => ({
+      id,
+      owner: id % 2,
+      dice: 2,
+    }));
+    const adjacentPairs = new Set([
+      "0-1", "1-0", "1-2", "2-1", "2-3", "3-2",
+      "3-4", "4-3", "4-5", "5-4", "5-6", "6-5", "6-7", "7-6",
+    ]);
+    game.areAdjacent = (first, second) =>
+      adjacentPairs.has(`${first.id}-${second.id}`);
+
+    game.optimizeInitialTerritoryOwnership();
+
+    expect(game.getOwnedTerritories(0)).toHaveLength(4);
+    expect(game.getOwnedTerritories(1)).toHaveLength(4);
+    expect(game.territories.every((territory) => territory.dice === 2)).toBe(true);
+  });
 });
 
 describe('GameController immediate battle resolution', () => {
@@ -34,15 +154,19 @@ describe('GameController immediate battle resolution', () => {
     };
     game.startGame(2, rules);
 
-    const source = game.territories.find(
-      (territory) =>
-        territory.owner === game.currentPlayerIndex && territory.dice > 1,
+    const source = game.territories.find((first) =>
+      game.territories.some(
+        (second) => first.id !== second.id && game.areAdjacent(first, second),
+      ),
     );
     const target = game.territories.find(
       (territory) =>
-        territory.owner !== game.currentPlayerIndex &&
-        game.areAdjacent(source, territory),
+        territory.id !== source.id && game.areAdjacent(source, territory),
     );
+    source.owner = game.currentPlayerIndex;
+    source.dice = 8;
+    target.owner = 1;
+    target.dice = 1;
     const battleEvents = [];
     game.onBattleStart = (...event) => battleEvents.push(event);
     game.onBattleEnd = (...event) => battleEvents.push(event);
