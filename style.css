@@ -136,23 +136,135 @@ canvas {
 .dice-roll-anim {
   animation: shake 0.5s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
+#game-start-effect {
+  position: absolute;
+  inset: 0;
+  z-index: 71;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background: radial-gradient(circle, rgba(241, 196, 15, 0.12) 0%, rgba(15, 23, 42, 0.72) 100%);
+}
+#game-start-effect.active {
+  visibility: visible;
+  animation: turn-change-fade 1.4s ease both;
+}
+#game-start-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: min(28rem, 76vw);
+  padding: clamp(1.5rem, 5vw, 3rem) clamp(2rem, 9vw, 5rem);
+  border: 3px solid #f1c40f;
+  border-radius: 1.25rem;
+  background: rgba(15, 23, 42, 0.94);
+  box-shadow: 0 0 40px rgba(241, 196, 15, 0.28), 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+#game-start-effect.active #game-start-card {
+  animation: game-start-card 1.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+#game-start-title {
+  color: #f1c40f;
+  font-size: clamp(2.25rem, 8vw, 5.25rem);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-shadow: 0 4px 16px rgba(241, 196, 15, 0.35);
+}
+#game-start-subtitle {
+  margin-top: 0.8rem;
+  color: #ffffff;
+  font-size: clamp(1rem, 3vw, 1.5rem);
+  font-weight: 700;
+  text-align: center;
+}
+@keyframes game-start-card {
+  0% { opacity: 0; transform: scale(0.55) rotate(-3deg); }
+  18% { opacity: 1; transform: scale(1.08) rotate(0deg); }
+  28%, 78% { opacity: 1; transform: scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: scale(1.12) translateY(-10px); }
+}
+#turn-change-effect {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background: radial-gradient(circle, rgba(15, 23, 42, 0.18) 0%, rgba(15, 23, 42, 0.58) 100%);
+}
+#turn-change-effect.active {
+  visibility: visible;
+  animation: turn-change-fade 1.4s ease both;
+}
+#turn-change-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: min(24rem, 70vw);
+  padding: clamp(1.25rem, 4vw, 2.25rem) clamp(2rem, 8vw, 4rem);
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  border-radius: 1rem;
+  background: rgba(15, 23, 42, 0.88);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+#turn-change-effect.active #turn-change-card {
+  animation: turn-change-card 1.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+#turn-change-name {
+  font-size: clamp(2rem, 7vw, 4.5rem);
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  text-shadow: 2px 3px 8px rgba(0, 0, 0, 0.75);
+}
+#turn-change-label {
+  margin-top: 0.65rem;
+  color: #f1c40f;
+  font-size: clamp(1.1rem, 3vw, 1.75rem);
+  font-weight: 800;
+  letter-spacing: 0.35em;
+  transform: translateX(0.175em);
+}
+@keyframes turn-change-fade {
+  0% { opacity: 0; }
+  12%, 72% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes turn-change-card {
+  0% { opacity: 0; transform: scale(0.7) translateY(18px); }
+  18% { opacity: 1; transform: scale(1.05) translateY(0); }
+  28%, 78% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(1.08) translateY(-12px); }
+}
 @keyframes shake {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) translate3d(0, 0, 0);
+  }
   10%,
   90% {
-    transform: translate3d(-1px, 0, 0);
+    transform: translate(-50%, -50%) translate3d(-1px, 0, 0);
   }
   20%,
   80% {
-    transform: translate3d(2px, 0, 0);
+    transform: translate(-50%, -50%) translate3d(2px, 0, 0);
   }
   30%,
   50%,
   70% {
-    transform: translate3d(-4px, 0, 0);
+    transform: translate(-50%, -50%) translate3d(-4px, 0, 0);
   }
   40%,
   60% {
-    transform: translate3d(4px, 0, 0);
+    transform: translate(-50%, -50%) translate3d(4px, 0, 0);
   }
 }
 button {

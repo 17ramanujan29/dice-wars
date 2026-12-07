@@ -191,6 +191,21 @@ describe('GameController initial dice assignment', () => {
   });
 });
 
+describe('GameController turn order', () => {
+  it('uses and advances through a provided turn order', () => {
+    const game = new GameController({ resolveBattlesImmediately: true });
+    game.startGame(3, {}, ['A', 'B', 'C'], [], [2, 0, 1]);
+
+    expect(game.currentPlayerIndex).toBe(2);
+
+    game.endTurn();
+    expect(game.currentPlayerIndex).toBe(0);
+
+    game.endTurn();
+    expect(game.currentPlayerIndex).toBe(1);
+  });
+});
+
 describe('GameController immediate battle resolution', () => {
   it('resolves battles synchronously when configured for an authoritative server', () => {
     const game = new GameController({ resolveBattlesImmediately: true });

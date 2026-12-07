@@ -45,6 +45,8 @@ export class GameController {
     this.gridHeight = GAME_CONFIG.gridHeight;
     this.currentPlayerIndex = 0;
     this.selectedTerritoryId = null;
+    this.cpuBattleTargetTerritoryId = null;
+    this.turnOrder = [0];
     this.phase = "start"; // 'start', 'playing', 'battling', 'gameover'
     this.rules = {
       greatPower: false,
@@ -63,7 +65,10 @@ export class GameController {
     this.battleService = new BattleService(this);
   }
 
-  startGame(numPlayers, rules, playerNames = [], playerTypes = []) {
+  /**
+   * @param {number[]|null} [turnOrder]
+   */
+  startGame(numPlayers, rules, playerNames = [], playerTypes = [], turnOrder = null) {
     this.cancelPendingBattleTimers();
     this.rules = rules;
     const setup = GAME_CONFIG.playerSetupMap[numPlayers];
@@ -85,8 +90,12 @@ export class GameController {
           playerTypes[i]?.cpuProfile || "standard",
         ),
     );
-    this.currentPlayerIndex = 0;
+    this.turnOrder = Array.isArray(turnOrder)
+      ? [...turnOrder]
+      : Array.from({ length: numPlayers }, (_, id) => id);
+    this.currentPlayerIndex = this.turnOrder[0] ?? 0;
     this.selectedTerritoryId = null;
+    this.cpuBattleTargetTerritoryId = null;
 
     // MapGeneratorの静的メソッドを使用
     const mapData = MapGenerator.generate(setup.terr, this.random, dimensions);
@@ -483,10 +492,12 @@ export class GameController {
     if (this.phase !== "playing") return;
     this.distributeReinforcements(this.currentPlayerIndex);
 
-    let next = (this.currentPlayerIndex + 1) % this.players.length;
-    while (this.getOwnedTerritories(next).length === 0) {
-      next = (next + 1) % this.players.length;
-    }
+    const validTurnOrder = this.turnOrder.filter(
+      (playerId) => this.getOwnedTerritories(playerId).length > 0,
+    );
+    if (validTurnOrder.length === 0) return;
+    const currentPosition = validTurnOrder.indexOf(this.currentPlayerIndex);
+    const next = validTurnOrder[(currentPosition + 1) % validTurnOrder.length];
     this.currentPlayerIndex = next;
     this.selectedTerritoryId = null;
     this.notifyStateChange();
@@ -608,6 +619,8 @@ export class GameController {
       ),
       currentPlayerIndex: this.currentPlayerIndex,
       selectedTerritoryId: this.selectedTerritoryId,
+      turnOrder: [...this.turnOrder],
+      cpuBattleTargetTerritoryId: this.cpuBattleTargetTerritoryId,
       phase: this.phase,
       rules: { ...this.rules },
       winnerId: this.winner ? this.winner.id : null,
@@ -623,6 +636,10 @@ export class GameController {
     this.gridHeight = this.hexGrid[0]?.length || GAME_CONFIG.gridHeight;
     this.currentPlayerIndex = snapshot.currentPlayerIndex ?? 0;
     this.selectedTerritoryId = snapshot.selectedTerritoryId ?? null;
+    this.turnOrder = Array.isArray(snapshot.turnOrder)
+      ? [...snapshot.turnOrder]
+      : Array.from({ length: this.players.length }, (_, id) => id);
+    this.cpuBattleTargetTerritoryId = snapshot.cpuBattleTargetTerritoryId ?? null;
     this.phase = snapshot.phase || "start";
     this.rules = { ...snapshot.rules };
     this.winner =

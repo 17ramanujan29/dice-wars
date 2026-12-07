@@ -1,3 +1,6 @@
+import { CONFIG } from "../config/index.js";
+import { getStandardCpuPlayerPowers } from "../ai/StandardCpu.js";
+
 export class UIManager {
   constructor() {
     this.turnInfoEl = document.getElementById("turn-info");
@@ -15,6 +18,14 @@ export class UIManager {
     this.roomErrorModalEl = document.getElementById("room-error-modal");
     this.battleAnimationTimer = null;
     this.battleHideTimer = null;
+    this.selfPlayerBadgeEl = document.getElementById("self-player-badge");
+    this.gameStartEl = document.getElementById("game-start-effect");
+    this.gameStartSubtitleEl = document.getElementById("game-start-subtitle");
+    this.gameStartTimer = null;
+    this.turnChangeEl = document.getElementById("turn-change-effect");
+    this.turnChangeNameEl = document.getElementById("turn-change-name");
+    this.turnChangeTimer = null;
+    this.lastTurnPlayerId = null;
     this.modeSelectionEl = document.getElementById("mode-selection");
     this.localSetupEl = document.getElementById("local-setup");
     this.onlineSetupEl = document.getElementById("online-setup");
@@ -153,7 +164,70 @@ export class UIManager {
     }
   }
 
-  updateGameState(state, onReturnToTitle, canEndTurn = true) {
+  setSelfPlayer(player) {
+    if (!this.selfPlayerBadgeEl) return;
+    this.selfPlayerBadgeEl.classList.remove("hidden");
+    if (!player) {
+      this.selfPlayerBadgeEl.textContent = "観戦者";
+      this.selfPlayerBadgeEl.style.color = "#cbd5e1";
+      return;
+    }
+    this.selfPlayerBadgeEl.textContent = `あなた: ${player.name}`;
+    this.selfPlayerBadgeEl.style.color = player.color;
+    this.selfPlayerBadgeEl.style.textShadow = "1px 1px 2px #000";
+  }
+
+  hideSelfPlayer() {
+    if (this.selfPlayerBadgeEl) {
+      this.selfPlayerBadgeEl.classList.add("hidden");
+      this.selfPlayerBadgeEl.textContent = "";
+    }
+  }
+
+  showGameStart(subtitle = "Dice Wars", onComplete = null) {
+    if (!this.gameStartEl) {
+      onComplete?.();
+      return;
+    }
+
+    if (this.gameStartTimer !== null) {
+      clearTimeout(this.gameStartTimer);
+    }
+    if (this.gameStartSubtitleEl) {
+      this.gameStartSubtitleEl.textContent = subtitle;
+    }
+
+    this.gameStartEl.classList.remove("active");
+    void this.gameStartEl.offsetWidth;
+    this.gameStartEl.classList.add("active");
+
+    this.gameStartTimer = setTimeout(() => {
+      this.gameStartEl.classList.remove("active");
+      this.gameStartTimer = null;
+      onComplete?.();
+    }, CONFIG.ui.turnChangeDisplayMs);
+  }
+
+  showTurnChange(player) {
+    if (!this.turnChangeEl || !this.turnChangeNameEl) return;
+
+    if (this.turnChangeTimer !== null) {
+      clearTimeout(this.turnChangeTimer);
+    }
+
+    this.turnChangeNameEl.textContent = `${player.name}'s`;
+    this.turnChangeNameEl.style.color = player.color;
+    this.turnChangeEl.classList.remove("active");
+    void this.turnChangeEl.offsetWidth;
+    this.turnChangeEl.classList.add("active");
+
+    this.turnChangeTimer = setTimeout(() => {
+      this.turnChangeEl.classList.remove("active");
+      this.turnChangeTimer = null;
+    }, CONFIG.ui.turnChangeDisplayMs);
+  }
+
+  updateGameState(state, onReturnToTitle, canEndTurn = true, showCpuEvaluation = false) {
     if (state.phase === "gameover") {
       this.showGameResult(state, onReturnToTitle);
       this.endTurnBtn.style.display = "none";
@@ -162,6 +236,16 @@ export class UIManager {
     }
 
     const curr = state.players[state.currentPlayerIndex];
+    if (
+      state.phase === "playing" &&
+      curr &&
+      this.lastTurnPlayerId !== null &&
+      curr.id !== this.lastTurnPlayerId
+    ) {
+      this.showTurnChange(curr);
+    }
+    if (curr) this.lastTurnPlayerId = curr.id;
+
     this.turnInfoEl.replaceChildren();
     const turnLabel = document.createElement("span");
     turnLabel.style.color = curr.color;
@@ -171,7 +255,15 @@ export class UIManager {
     this.setEndTurnAvailability(state.phase === "playing" && canEndTurn);
 
     this.playerStatsEl.replaceChildren();
-    state.players.forEach((p) => {
+    const cpuEvaluation = showCpuEvaluation
+      ? getStandardCpuPlayerPowers(state)
+      : null;
+    const orderedPlayers = Array.isArray(state.turnOrder)
+      ? state.turnOrder
+          .map((playerId) => state.players.find((player) => player.id === playerId))
+          .filter(Boolean)
+      : state.players;
+    orderedPlayers.forEach((p) => {
       const terrs = state.getOwnedTerritories(p.id);
       if (terrs.length === 0) return;
 
@@ -214,6 +306,13 @@ export class UIManager {
       statsRow.appendChild(diceDetails);
 
       div.replaceChildren(nameRow, statsRow);
+      if (cpuEvaluation) {
+        div.append(" ");
+        const evaluationRow = document.createElement("span");
+        evaluationRow.className = "block text-xs text-yellow-300 mt-1";
+        evaluationRow.textContent = `盤面評価: ${cpuEvaluation[p.id].toFixed(1)} pt`;
+        div.appendChild(evaluationRow);
+      }
       this.playerStatsEl.appendChild(div);
     });
   }
@@ -342,6 +441,7 @@ export class UIManager {
   }
 
   showInGameUI({ spectator = false } = {}) {
+    this.lastTurnPlayerId = null;
     this.startScreenEl.style.display = "none";
     this.gameResultScreenEl.classList.add("hidden");
     this.settingsModalEl.classList.add("hidden");
@@ -353,6 +453,17 @@ export class UIManager {
 
   resetToStartScreen() {
     this.cancelBattleTimers();
+    this.hideSelfPlayer();
+    if (this.gameStartTimer !== null) {
+      clearTimeout(this.gameStartTimer);
+      this.gameStartTimer = null;
+    }
+    this.gameStartEl?.classList.remove("active");
+    if (this.turnChangeTimer !== null) {
+      clearTimeout(this.turnChangeTimer);
+      this.turnChangeTimer = null;
+    }
+    this.turnChangeEl?.classList.remove("active");
     this.quitModalEl.classList.add("hidden");
     this.gameResultScreenEl.classList.add("hidden");
     this.battleModalEl.style.display = "none";

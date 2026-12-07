@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import type { GameRoom } from "./index";
 
 export type DirectoryPlayer = {
   id: number;
@@ -8,11 +9,18 @@ export type DirectoryPlayer = {
 };
 
 interface DirectoryEnv {
-  ROOM_DIRECTORY: DurableObjectNamespace<RoomDirectory>; 
+  ROOM_DIRECTORY: DurableObjectNamespace<RoomDirectory>;
+  GAME_ROOMS: DurableObjectNamespace<GameRoom>;
 }
 
 export class RoomDirectory extends DurableObject<DirectoryEnv> {
   private readonly rooms = this.ctx.storage;
+  private readonly directoryEnv: DirectoryEnv;
+
+  constructor(ctx: DurableObjectState, env: DirectoryEnv) {
+    super(ctx, env);
+    this.directoryEnv = env;
+  }
 
   async listRooms(): Promise<Array<{ roomId: string; players: DirectoryPlayer[]; playerCount: number }>> {
     const entries = await this.rooms.list<{
@@ -20,16 +28,42 @@ export class RoomDirectory extends DurableObject<DirectoryEnv> {
       players: DirectoryPlayer[];
       started: boolean;
       finished: boolean;
+      phase?: string;
       lastActivity: number;
     }>({ prefix: "room:" });
     const now = Date.now();
-    return Array.from(entries.values())
-      .filter((room) => room.started && !room.finished && now - room.lastActivity < 6 * 60 * 60 * 1000)
-      .map((room) => ({
-        roomId: room.roomId,
-        players: room.players,
-        playerCount: room.players.length,
-      }));
+    const activeRooms: Array<{ roomId: string; players: DirectoryPlayer[]; playerCount: number }> = [];
+
+    for (const entry of entries.values()) {
+      if (!entry.started || entry.finished || entry.phase === "gameover") {
+        await this.removeRoom(entry.roomId);
+        continue;
+      }
+      if (now - entry.lastActivity >= 6 * 60 * 60 * 1000) {
+        await this.removeRoom(entry.roomId);
+        continue;
+      }
+
+      try {
+        const gameRoom = this.directoryEnv.GAME_ROOMS.getByName(entry.roomId);
+        const status = await gameRoom.getStatus();
+        if (!status?.started || status.finished || status.phase === "gameover" || status.activeHumanCount === 0) {
+          await this.removeRoom(entry.roomId);
+          continue;
+        }
+      } catch (error) {
+        await this.removeRoom(entry.roomId);
+        continue;
+      }
+
+      activeRooms.push({
+        roomId: entry.roomId,
+        players: entry.players,
+        playerCount: entry.players.length,
+      });
+    }
+
+    return activeRooms;
   }
 
   async reserveRoom(roomId: string): Promise<boolean> {
@@ -52,6 +86,7 @@ export class RoomDirectory extends DurableObject<DirectoryEnv> {
       started: boolean;
       lastActivity: number;
       finished?: boolean;
+      phase?: string;
     },
   ): Promise<void> {
     const key = `room:${roomId}`;
@@ -61,6 +96,7 @@ export class RoomDirectory extends DurableObject<DirectoryEnv> {
       players: room.players.map(({ id, name }) => ({ id, name })),
       started: room.started,
       finished: room.finished ?? false,
+      phase: room.phase,
       lastActivity: room.lastActivity,
     });
   }

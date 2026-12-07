@@ -129,6 +129,15 @@ export class Renderer {
     }
 
     drawHighlights() {
+        const cpuTargetId = this.game.cpuBattleTargetTerritoryId;
+        if (cpuTargetId !== null && cpuTargetId !== undefined) {
+            const target = this.game.territories.find(t => t.id === cpuTargetId);
+            target?.hexes.forEach(h => {
+                const p = getHexCenter(h.c, h.r, this.hexSize);
+                this.drawHexagon(p.x, p.y, this.hexSize, RENDER_CONFIG.targetHighlight, null, 0);
+            });
+        }
+
         const selId = this.game.selectedTerritoryId;
         if (selId === null) return;
         const selTerr = this.game.territories.find(t => t.id === selId);

@@ -3,11 +3,18 @@ import { GAME_CONFIG, UI_CONFIG } from "../config/index.js";
 export class BattleService {
   constructor(game) {
     this.game = game;
+    this.selectionTimer = null;
     this.resolutionTimer = null;
     this.finishTimer = null;
   }
 
   cancelPendingTimers() {
+    this.game.selectedTerritoryId = null;
+    this.game.cpuBattleTargetTerritoryId = null;
+    if (this.selectionTimer !== null) {
+      clearTimeout(this.selectionTimer);
+      this.selectionTimer = null;
+    }
     if (this.resolutionTimer !== null) {
       clearTimeout(this.resolutionTimer);
       this.resolutionTimer = null;
@@ -21,23 +28,42 @@ export class BattleService {
   initiate(source, target) {
     const game = this.game;
     game.phase = "battling";
-    game.selectedTerritoryId = null;
-    game.onBattleStart?.(
-      source,
-      target,
-      game.players[source.owner],
-      game.players[target.owner],
-    );
 
-    if (game.resolveBattlesImmediately) {
-      this.resolve(source, target);
-      return;
+    const startBattle = () => {
+      game.selectedTerritoryId = null;
+      game.cpuBattleTargetTerritoryId = null;
+      game.notifyStateChange();
+      game.onBattleStart?.(
+        source,
+        target,
+        game.players[source.owner],
+        game.players[target.owner],
+      );
+
+      if (game.resolveBattlesImmediately) {
+        this.resolve(source, target);
+        return;
+      }
+
+      this.resolutionTimer = setTimeout(() => {
+        this.resolutionTimer = null;
+        this.resolve(source, target);
+      }, UI_CONFIG.battleAnimationMs);
+    };
+
+    if (game.players[source.owner]?.isAI && !game.resolveBattlesImmediately) {
+      game.selectedTerritoryId = source.id;
+      game.cpuBattleTargetTerritoryId = target.id;
+      game.notifyStateChange();
+      this.selectionTimer = setTimeout(() => {
+        this.selectionTimer = null;
+        startBattle();
+      }, UI_CONFIG.battleSelectionMs);
+    } else {
+      game.selectedTerritoryId = null;
+      game.cpuBattleTargetTerritoryId = null;
+      startBattle();
     }
-
-    this.resolutionTimer = setTimeout(() => {
-      this.resolutionTimer = null;
-      this.resolve(source, target);
-    }, UI_CONFIG.battleAnimationMs);
   }
 
   resolve(source, target) {
@@ -81,6 +107,8 @@ export class BattleService {
 
     const finishBattle = () => {
       game.phase = "playing";
+      game.selectedTerritoryId = null;
+      game.cpuBattleTargetTerritoryId = null;
       game.checkWinCondition();
       game.notifyStateChange();
     };

@@ -1,16 +1,38 @@
 import { chooseStandardCpuAction } from "../ai/StandardCpu.js";
 
 export class CpuTurnController {
-  constructor(game, { getMode, delayMs = 350 } = {}) {
+  constructor(game, { getMode, delayMs = 350, turnChangeMs = 1400 } = {}) {
     this.game = game;
     this.getMode = getMode;
     this.delayMs = delayMs;
+    this.turnChangeMs = turnChangeMs;
     this.timer = null;
     this.actionsThisTurn = 0;
     this.playerId = null;
+    this.paused = false;
+  }
+
+  prime(state) {
+    const player = state.players[state.currentPlayerIndex];
+    this.playerId = player?.id ?? null;
+    this.actionsThisTurn = 0;
+  }
+
+  pause() {
+    this.paused = true;
+    if (this.timer !== null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+  }
+
+  resume(state) {
+    this.paused = false;
+    this.schedule(state);
   }
 
   cancel() {
+    this.paused = false;
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
       this.timer = null;
@@ -20,6 +42,7 @@ export class CpuTurnController {
   }
 
   schedule(state) {
+    if (this.paused) return;
     const player = state.players[state.currentPlayerIndex];
     if (this.getMode() !== "local" || state.phase !== "playing") {
       this.cancel();
@@ -31,9 +54,11 @@ export class CpuTurnController {
     }
     if (this.timer !== null) return;
 
+    let startDelay = this.delayMs;
     if (this.playerId !== player.id) {
       this.playerId = player.id;
       this.actionsThisTurn = 0;
+      startDelay += this.turnChangeMs;
     }
 
     this.timer = window.setTimeout(() => {
@@ -61,6 +86,6 @@ export class CpuTurnController {
       } else {
         this.game.endTurn();
       }
-    }, this.delayMs);
+    }, startDelay);
   }
 }
