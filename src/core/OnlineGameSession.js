@@ -214,7 +214,7 @@ export class OnlineGameSession {
       this.players = message.players || [];
       this.rules = message.rules || {};
       if (message.gameStarted && message.snapshot) {
-        this.beginGame(message.snapshot);
+        this.beginGame(message.snapshot, false);
       } else {
         this.onLobbyChange?.({
           roomId: this.roomId,
@@ -241,9 +241,16 @@ export class OnlineGameSession {
       });
     } else if (message.type === "game-start") {
       this.players = message.players || this.players;
-      this.beginGame(message.snapshot);
+      this.beginGame(message.snapshot, true);
     } else if (message.type === "state-sync") {
-      if (message.snapshot) this.game.applySnapshot(message.snapshot);
+      if (message.snapshot) {
+        this.game.applySnapshot(message.snapshot);
+        this.players = message.snapshot.players || this.players;
+      }
+    } else if (message.type === "battle-select") {
+      this.game.selectedTerritoryId = message.source?.id ?? null;
+      this.game.cpuBattleTargetTerritoryId = message.target?.id ?? null;
+      this.game.notifyStateChange();
     } else if (message.type === "battle-start") {
       this.onBattleStart?.(message);
     } else if (message.type === "battle-end") {
@@ -276,12 +283,12 @@ export class OnlineGameSession {
     }
   }
 
-  beginGame(snapshot) {
+  beginGame(snapshot, showStartEffect = true) {
     if (!snapshot) {
       this.onError?.("サーバーからゲーム状態を受け取れませんでした。");
       return;
     }
-    if (!this.gameStarted) this.onGameStart?.(this.game);
+    if (!this.gameStarted) this.onGameStart?.(this.game, snapshot, showStartEffect);
     this.gameStarted = true;
     this.game.applySnapshot(snapshot);
   }
@@ -323,6 +330,16 @@ export class OnlineGameSession {
     const sent = this.send({ type: "remove-cpu" });
     this.pendingCpuChange = sent ? "remove" : null;
     return sent;
+  }
+
+  requestCpuPause() {
+    if (!["host", "player"].includes(this.role) || !this.gameStarted) return false;
+    return this.send({ type: "cpu-pause" });
+  }
+
+  requestCpuResume() {
+    if (!["host", "player"].includes(this.role) || !this.gameStarted) return false;
+    return this.send({ type: "cpu-resume" });
   }
 
   requestEndGame() {

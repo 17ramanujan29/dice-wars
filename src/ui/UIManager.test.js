@@ -61,6 +61,120 @@ describe("UIManager game result screen", () => {
   });
 });
 
+describe("UIManager safe text rendering", () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div id="turn-info"></div>
+      <div id="player-stats"></div>
+      <button id="end-turn-btn"></button>
+      <div id="turn-change-effect"><span id="turn-change-name"></span></div>
+      <div id="game-start-effect"><span id="game-start-subtitle"></span></div>
+      <div id="self-player-badge"></div>
+    `;
+  });
+
+  it("renders untrusted names as text instead of HTML", () => {
+    const ui = new UIManager();
+    const hostileName = '<img src=x onerror="window.__xss=true">';
+    const state = {
+      phase: "playing",
+      currentPlayerIndex: 0,
+      players: [{ id: 0, name: hostileName, color: "red" }],
+      rules: {},
+      getOwnedTerritories: () => [{ owner: 0, dice: 2 }],
+      getMaxConnected: () => 1,
+    };
+
+    ui.updateGameState(state, vi.fn(), false);
+
+    expect(document.querySelector("#turn-info").textContent).toContain(hostileName);
+    expect(document.querySelector("#player-stats img")).toBeNull();
+    expect(document.querySelector("#player-stats").textContent).toContain(hostileName);
+  });
+
+  it("shows CPU board evaluation in spectator mode", () => {
+    const ui = new UIManager();
+    const state = {
+      phase: "playing",
+      currentPlayerIndex: 0,
+      turnOrder: [0, 1],
+      players: [
+        { id: 0, name: "Player 1", color: "red" },
+        { id: 1, name: "Player 2", color: "blue" },
+      ],
+      territories: [
+        { id: 0, owner: 0, dice: 3, hexes: [{ c: 0, r: 0 }] },
+        { id: 1, owner: 1, dice: 2, hexes: [{ c: 1, r: 0 }] },
+      ],
+      rules: {},
+      getOwnedTerritories: (playerId) =>
+        stateTerritories.filter((territory) => territory.owner === playerId),
+      getMaxConnected: () => 1,
+      areAdjacent: () => false,
+      getReinforcementCount: () => 1,
+      getReinforcementMaxDice: () => 8,
+    };
+    const stateTerritories = state.territories;
+
+    ui.updateGameState(state, vi.fn(), false, true);
+
+    expect(document.querySelector("#player-stats").textContent).toContain("盤面評価:");
+  });
+
+  it("shows player stats in turn order", () => {
+    const ui = new UIManager();
+    const state = {
+      phase: "playing",
+      currentPlayerIndex: 1,
+      turnOrder: [1, 0],
+      players: [
+        { id: 0, name: "Player 1", color: "red" },
+        { id: 1, name: "Player 2", color: "blue" },
+      ],
+      rules: {},
+      getOwnedTerritories: (playerId) => [{ owner: playerId, dice: 2 }],
+      getMaxConnected: () => 1,
+    };
+
+    ui.updateGameState(state, vi.fn(), false);
+
+    expect(document.querySelector("#player-stats").textContent).toMatch(/Player 2.*Player 1/s);
+  });
+
+  it("shows the self player and game start effect", () => {
+    const ui = new UIManager();
+
+    ui.setSelfPlayer({ name: "Player 2", color: "blue" });
+    ui.showGameStart("Online Match", vi.fn());
+
+    expect(document.getElementById("self-player-badge").textContent).toBe("あなた: Player 2");
+    expect(document.getElementById("game-start-subtitle").textContent).toBe("Online Match");
+    expect(document.getElementById("game-start-effect").classList.contains("active")).toBe(true);
+  });
+
+  it("shows the new player when the turn changes", () => {
+    const ui = new UIManager();
+    const state = {
+      phase: "playing",
+      currentPlayerIndex: 0,
+      players: [
+        { id: 0, name: "Player 1", color: "red" },
+        { id: 1, name: "Player 2", color: "blue" },
+      ],
+      rules: {},
+      getOwnedTerritories: (playerId) =>
+        [{ owner: playerId, dice: 2 }],
+      getMaxConnected: () => 1,
+    };
+
+    ui.updateGameState(state, vi.fn(), false);
+    ui.updateGameState({ ...state, currentPlayerIndex: 1 }, vi.fn(), false);
+
+    expect(document.getElementById("turn-change-name").textContent).toBe("Player 2's");
+    expect(document.getElementById("turn-change-effect").classList.contains("active")).toBe(true);
+  });
+});
+
 describe("UIManager room code copy status", () => {
   it("announces copy success and failure with matching status colors", () => {
     document.body.innerHTML = '<p id="room-code-copy-status"></p>';

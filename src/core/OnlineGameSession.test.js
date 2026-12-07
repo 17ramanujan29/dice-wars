@@ -58,6 +58,21 @@ describe("OnlineGameSession game termination", () => {
   });
 });
 
+describe("OnlineGameSession game start", () => {
+  it("distinguishes reconnects from an initial game-start broadcast", () => {
+    const game = { applySnapshot: vi.fn() };
+    const session = new OnlineGameSession(game);
+    const onGameStart = vi.fn();
+    session.onGameStart = onGameStart;
+
+    session.beginGame({ phase: "playing" }, false);
+    expect(onGameStart).toHaveBeenCalledWith(game, { phase: "playing" }, false);
+
+    session.beginGame({ phase: "playing" }, true);
+    expect(onGameStart).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("OnlineGameSession CPU lobby requests", () => {
   let session;
 

@@ -1,10 +1,12 @@
-import { UI_CONFIG, CONFIG } from "./config/index.js";
 import { GameController } from "./core/GameController.js";
+import { MapGenerator } from "./core/MapGenerator.js";
 import { OnlineGameSession } from "./core/OnlineGameSession.js";
 import { Renderer } from "./core/Renderer.js";
 import { UIManager } from "./ui/UIManager.js";
 import { InputHandler } from "./input/InputHandler.js";
-import { chooseStandardCpuAction } from "./ai/StandardCpu.js";
+import { CpuTurnController } from "./app/CpuTurnController.js";
+import { showBattleStart, showBattleEnd } from "./app/BattlePresentation.js";
+import { CONFIG } from "./config/index.js";
 
 // ゲームインスタンスの初期化
 const canvas = document.getElementById("gameCanvas");
@@ -13,13 +15,14 @@ const renderer = new Renderer("gameCanvas", game);
 const ui = new UIManager();
 const inputHandler = new InputHandler(canvas, renderer, game);
 const onlineSession = new OnlineGameSession(game);
+const cpuTurnController = new CpuTurnController(game, {
+  getMode: () => currentMode,
+  turnChangeMs: CONFIG.ui.turnChangeDisplayMs,
+});
 
 // ゲームモードの状態管理
 let currentMode = "local";
 let spectatorRefreshTimer = null;
-let cpuTurnTimer = null;
-let cpuActionsThisTurn = 0;
-let cpuTurnPlayerId = null;
 
 /**
  * 現在のルール設定を読み取る
@@ -67,10 +70,7 @@ function saveGameResult(status) {
 function returnToStartScreen() {
   window.clearInterval(spectatorRefreshTimer);
   spectatorRefreshTimer = null;
-  window.clearTimeout(cpuTurnTimer);
-  cpuTurnTimer = null;
-  cpuTurnPlayerId = null;
-  cpuActionsThisTurn = 0;
+  cpuTurnController.cancel();
   if (currentMode === "online" || currentMode === "spectator")
     onlineSession.end("オンラインセッションを終了しました。");
   currentMode = "local";
@@ -96,69 +96,35 @@ function startLocalGame(playerCount, cpuCount = 0) {
     cpuProfile: "standard",
   }));
   game.startGame(playerCount, readRules(), playerNames, playerTypes);
+  cpuTurnController.prime(game);
+  cpuTurnController.pause();
   ui.showInGameUI();
+  ui.setSelfPlayer({ name: "ローカル対戦", color: "#f1c40f" });
   renderer.start();
-}
-
-function scheduleCpuTurn(state) {
-  const player = state.players[state.currentPlayerIndex];
-  if (
-    currentMode !== "local" ||
-    state.phase !== "playing"
-  ) {
-    cpuTurnPlayerId = null;
-    cpuActionsThisTurn = 0;
-    return;
-  }
-  if (!player?.isAI) {
-    cpuTurnPlayerId = null;
-    cpuActionsThisTurn = 0;
-    return;
-  }
-  if (cpuTurnTimer !== null) {
-    return;
-  }
-
-  if (cpuTurnPlayerId !== player.id) {
-    cpuTurnPlayerId = player.id;
-    cpuActionsThisTurn = 0;
-  }
-
-  cpuTurnTimer = window.setTimeout(() => {
-    cpuTurnTimer = null;
-    if (
-      currentMode !== "local" ||
-      game.phase !== "playing" ||
-      game.currentPlayerIndex !== player.id
-    ) {
-      return;
-    }
-
-    if (cpuActionsThisTurn >= 40) {
-      game.endTurn();
-      return;
-    }
-    cpuActionsThisTurn++;
-    const action = chooseStandardCpuAction(game, player.id);
-    if (action.type === "attack") {
-      game.initiateBattle(
-        game.territories[action.sourceTerritoryId],
-        game.territories[action.targetTerritoryId],
-      );
-    } else {
-      game.endTurn();
-    }
-  }, 350);
+  ui.showGameStart("Local Match", () => cpuTurnController.resume(game));
 }
 
 /**
  * オンラインゲームを開始
  */
-function startOnlineGame() {
+function startOnlineGame(gameSnapshotOwner, snapshot, showStartEffect = true) {
   currentMode =
     onlineSession.role === "spectator" ? "spectator" : "online";
   ui.showInGameUI({ spectator: currentMode === "spectator" });
+
+  if (currentMode === "spectator") {
+    ui.setSelfPlayer(null);
+  } else {
+    const player = snapshot?.players?.find(
+      (candidate) => candidate.id === onlineSession.localPlayerId,
+    );
+    ui.setSelfPlayer(player || null);
+  }
+
   renderer.start();
+  if (showStartEffect && currentMode !== "spectator") {
+    ui.showGameStart("Online Match");
+  }
 }
 
 /**
@@ -171,34 +137,29 @@ game.onStateChange = (state) => {
     (currentMode === "online" &&
       ["host", "player"].includes(onlineSession.role) &&
       onlineSession.localPlayerId === state.currentPlayerIndex);
-  ui.updateGameState(state, returnToStartScreen, canEndTurn);
-  scheduleCpuTurn(state);
+  ui.updateGameState(
+    state,
+    returnToStartScreen,
+    canEndTurn,
+    currentMode === "spectator",
+  );
+  if (!document.getElementById("game-start-effect")?.classList.contains("active")) {
+    cpuTurnController.schedule(state);
+  }
 };
 
 /**
  * 戦闘開始ハンドラ（ローカル）
  */
 game.onBattleStart = (source, target, attacker, defender) => {
-  ui.setEndTurnAvailability(false);
-  ui.showBattleStart(
-    source,
-    target,
-    attacker,
-    defender,
-    CONFIG.ui.battleAnimationMs,
-  );
+  showBattleStart(ui, { source, target, attacker, defender });
 };
 
 /**
  * 戦闘終了ハンドラ（ローカル）
  */
 game.onBattleEnd = (attackerScore, defenderScore, resultType) => {
-  ui.showBattleEnd(
-    attackerScore,
-    defenderScore,
-    resultType,
-    CONFIG.ui.battleResultDisplayMs,
-  );
+  showBattleEnd(ui, { attackerScore, defenderScore, resultType });
 };
 
 /**
@@ -207,32 +168,18 @@ game.onBattleEnd = (attackerScore, defenderScore, resultType) => {
 onlineSession.onLobbyChange = (lobby) => ui.showOnlineLobby(lobby);
 onlineSession.onGameStart = startOnlineGame;
 
-/**
- * オンライン戦闘開始ハンドラ
- * ローカルのonBattleStartと処理が重複しているため、共通化できる
- */
+/** オンライン戦闘開始ハンドラ */
 onlineSession.onBattleStart = (battle) => {
-  ui.setEndTurnAvailability(false);
-  ui.showBattleStart(
-    battle.source,
-    battle.target,
-    battle.attacker,
-    battle.defender,
-    CONFIG.ui.battleAnimationMs,
-  );
+  game.selectedTerritoryId = null;
+  game.cpuBattleTargetTerritoryId = null;
+  showBattleStart(ui, battle);
 };
 
-/**
- * オンライン戦闘終了ハンドラ
- * ローカルのonBattleEndと処理が重複しているため、共通化できる
- */
+/** オンライン戦闘終了ハンドラ */
 onlineSession.onBattleEnd = (battle) => {
-  ui.showBattleEnd(
-    battle.attackerScore,
-    battle.defenderScore,
-    battle.resultType,
-    CONFIG.ui.battleResultDisplayMs,
-  );
+  game.selectedTerritoryId = null;
+  game.cpuBattleTargetTerritoryId = null;
+  showBattleEnd(ui, battle);
 };
 
 onlineSession.onGameEnded = () => {
@@ -284,12 +231,57 @@ function setupEventListeners() {
 
   const playerCountInput = document.getElementById("local-player-count");
   const cpuCountInput = document.getElementById("local-cpu-count");
+  const maxPlayerCount = MapGenerator.getMaxPlayerCount();
+  playerCountInput.max = String(maxPlayerCount);
+
+  const clampIntegerInput = (input, min, max) => {
+    const value = Number(input.value);
+    const normalized = Number.isSafeInteger(value)
+      ? Math.min(max, Math.max(min, value))
+      : min;
+    input.value = String(normalized);
+    return normalized;
+  };
+  const syncCpuCountLimit = (normalizePlayerCount = false) => {
+    if (normalizePlayerCount) {
+      clampIntegerInput(playerCountInput, 2, maxPlayerCount);
+    }
+    const parsedPlayerCount = Number(playerCountInput.value);
+    const playerCount = Number.isSafeInteger(parsedPlayerCount)
+      ? Math.min(maxPlayerCount, Math.max(2, parsedPlayerCount))
+      : 2;
+    cpuCountInput.max = String(playerCount);
+    if (Number(cpuCountInput.value) > playerCount) {
+      cpuCountInput.value = String(playerCount);
+    }
+  };
+  playerCountInput.addEventListener("input", () => syncCpuCountLimit());
+  playerCountInput.addEventListener("change", () => syncCpuCountLimit(true));
+  cpuCountInput.addEventListener("input", () => {
+    const playerCount = Math.min(
+      maxPlayerCount,
+      Math.max(2, Number(playerCountInput.value) || 2),
+    );
+    if (cpuCountInput.value !== "") {
+      clampIntegerInput(cpuCountInput, 0, playerCount);
+    }
+  });
+  cpuCountInput.addEventListener("change", () => {
+    const playerCount = clampIntegerInput(playerCountInput, 2, maxPlayerCount);
+    clampIntegerInput(cpuCountInput, 0, playerCount);
+  });
+
   document.getElementById("start-local-game-btn").addEventListener("click", () => {
     const playerCount = Number(playerCountInput.value);
     const cpuCount = Number(cpuCountInput.value);
     const errorEl = document.getElementById("local-setup-error");
-    if (!Number.isSafeInteger(playerCount) || playerCount < 2) {
-      errorEl.textContent = "プレイヤー人数は2人以上の整数で入力してください。";
+    if (
+      !Number.isSafeInteger(playerCount) ||
+      playerCount < 2 ||
+      playerCount > maxPlayerCount
+    ) {
+      errorEl.textContent =
+        `プレイヤー人数は2〜${maxPlayerCount}人の整数で入力してください。`;
       return;
     }
     if (!Number.isSafeInteger(cpuCount) || cpuCount < 0 || cpuCount > playerCount) {
@@ -445,6 +437,8 @@ function setupEventListeners() {
   document
     .getElementById("quit-game-btn")
     .addEventListener("click", () => {
+      cpuTurnController.pause();
+      if (currentMode === "online") onlineSession.requestCpuPause();
       ui.showQuitError("");
       document.getElementById("confirm-quit-btn").disabled = false;
       document.getElementById("quit-modal").classList.remove("hidden");
@@ -466,6 +460,8 @@ function setupEventListeners() {
       return;
     }
 
+    cpuTurnController.cancel();
+    game.cancelPendingBattleTimers();
     saveGameResult("quit");
     game.phase = "gameover";
     ui.showGameResult(game, returnToStartScreen);
@@ -474,9 +470,11 @@ function setupEventListeners() {
   // ゲーム終了キャンセル
   document
     .getElementById("cancel-quit-btn")
-    .addEventListener("click", () =>
-      document.getElementById("quit-modal").classList.add("hidden"),
-    );
+    .addEventListener("click", () => {
+      document.getElementById("quit-modal").classList.add("hidden");
+      if (currentMode === "online") onlineSession.requestCpuResume();
+      else cpuTurnController.resume(game);
+    });
 
   // 設定オープン（ローカルスタート時）
   document.getElementById("open-settings-btn").addEventListener("click", () => {

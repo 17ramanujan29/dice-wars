@@ -1,5 +1,6 @@
 import { GAME_CONFIG } from "../config/index.js";
 import { CPU_PROFILE_WEIGHTS } from "./cpu-profile.js";
+import { chooseStandardCpuAction } from "./CpuActionSelector.js";
 
 export const STANDARD_CPU_PROFILE = Object.freeze({
   name: "standard",
@@ -49,7 +50,7 @@ export function getBattleOutcomeProbabilities(attackerDice, defenderDice) {
   return result;
 }
 
-function getOwned(territories, playerId) {
+export function getOwned(territories, playerId) {
   return territories.filter((territory) => territory.owner === playerId);
 }
 
@@ -548,7 +549,7 @@ function getPlayerTerritoryValues(
   return values;
 }
 
-function getPlayerEvaluation(game, territories, profile) {
+export function getPlayerEvaluation(game, territories, profile) {
   const risks = getTerritoryRisk(game, territories, profile);
   const adjacency = getTerritoryAdjacency(game, territories);
   const territoryValues = game.players.map((player) =>
@@ -650,7 +651,7 @@ export function getStandardCpuTurnAwarePowers(
   return totalPowers;
 }
 
-function getThreatWeights(powers, playerId, focus) {
+export function getThreatWeights(powers, playerId, focus) {
   const opponents = powers
     .map((power, id) => ({ id, power }))
     .filter((entry) => entry.id !== playerId);
@@ -666,7 +667,7 @@ function getThreatWeights(powers, playerId, focus) {
   );
 }
 
-function makeBoard(game, changes) {
+export function makeBoard(game, changes) {
   const board = Object.create(game);
   board.territories = game.territories.map((territory) => ({
     ...territory,
@@ -675,7 +676,7 @@ function makeBoard(game, changes) {
   return board;
 }
 
-function applyBattleOutcome(game, sourceId, targetId, outcome) {
+export function applyBattleOutcome(game, sourceId, targetId, outcome) {
   const source = game.territories[sourceId];
   const target = game.territories[targetId];
   const sourceDice = source.dice;
@@ -716,7 +717,7 @@ function applyBattleOutcome(game, sourceId, targetId, outcome) {
   return board;
 }
 
-function getUtilityFromPowers(powers, playerId, threatWeights, profile) {
+export function getUtilityFromPowers(powers, playerId, threatWeights, profile) {
   let utility = powers[playerId];
   for (const [opponentId, weight] of threatWeights) {
     utility -=
@@ -725,7 +726,7 @@ function getUtilityFromPowers(powers, playerId, threatWeights, profile) {
   return utility;
 }
 
-function getOutcomeUtility(
+export function getOutcomeUtility(
   game,
   territories,
   affectedPlayerIds,
@@ -754,99 +755,5 @@ function getOutcomeUtility(
   return getUtilityFromPowers(powersAfter, playerId, threatWeights, profile);
 }
 
-/**
- * @returns {{
- *   type: "attack",
- *   sourceTerritoryId: number,
- *   targetTerritoryId: number,
- *   expectedUtility: number
- * } | { type: "end-turn", expectedUtility: number }}
- */
-export function chooseStandardCpuAction(game, playerId = game.currentPlayerIndex, profile = STANDARD_CPU_PROFILE) {
-  if (
-    game.phase !== "playing" ||
-    game.currentPlayerIndex !== playerId ||
-    !game.players[playerId]
-  ) {
-    return { type: "end-turn", expectedUtility: 0 };
-  }
 
-  const { powers: powersBefore, territoryValues } = getPlayerEvaluation(
-    game,
-    game.territories,
-    profile,
-  );
-  const threatWeights = getThreatWeights(
-    powersBefore,
-    playerId,
-    profile.weights.threatFocus,
-  );
-  const baseline = getUtilityFromPowers(
-    powersBefore,
-    playerId,
-    threatWeights,
-    profile,
-  );
-  let bestAction = { type: "end-turn", expectedUtility: 0 };
-  const attackCandidates = [];
-
-  for (const source of getOwned(game.territories, playerId)) {
-    if (source.dice <= GAME_CONFIG.minDiceToAttack) continue;
-    for (const target of game.territories) {
-      if (target.owner === playerId || !game.areAdjacent(source, target)) continue;
-      const probabilities = getBattleOutcomeProbabilities(source.dice, target.dice);
-      const sourceLoss = Math.max(0, source.dice - Math.ceil(source.dice / 2));
-      const drawLoss =
-        Math.max(0, source.dice - Math.floor(source.dice / 2)) +
-        Math.max(0, target.dice - Math.floor(target.dice / 2));
-      const targetValue = territoryValues[target.owner].get(target.id) || 0;
-      const quickScore =
-        probabilities.win *
-          (targetValue + source.dice * profile.weights.die) -
-        probabilities.loss * sourceLoss * profile.weights.die -
-        probabilities.draw * drawLoss * profile.weights.die;
-      attackCandidates.push({ source, target, probabilities, quickScore });
-    }
-  }
-
-  // Keep the full outcome simulation bounded for the online worker budget.
-  attackCandidates.sort((first, second) => second.quickScore - first.quickScore);
-  for (const { source, target, probabilities } of attackCandidates.slice(
-    0,
-    MAX_FULLY_EVALUATED_ATTACKS,
-  )) {
-    const outcomes = [
-      ["win", probabilities.win],
-      ["draw", probabilities.draw],
-      ["loss", probabilities.loss],
-    ];
-    let expectedUtility = 0;
-    for (const [outcome, probability] of outcomes) {
-      if (probability === 0) continue;
-      const board = applyBattleOutcome(game, source.id, target.id, outcome);
-      expectedUtility +=
-        probability *
-        (getOutcomeUtility(
-          board,
-          board.territories,
-          outcome === "loss"
-            ? [playerId]
-            : [...new Set([playerId, target.owner])],
-          powersBefore,
-          playerId,
-          threatWeights,
-          profile,
-        ) -
-          baseline);
-    }
-    if (expectedUtility > bestAction.expectedUtility) {
-      bestAction = {
-        type: "attack",
-        sourceTerritoryId: source.id,
-        targetTerritoryId: target.id,
-        expectedUtility,
-      };
-    }
-  }
-  return bestAction;
-}
+export { chooseStandardCpuAction };

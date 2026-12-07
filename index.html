@@ -28,6 +28,11 @@
             class="flex flex-col items-end pointer-events-auto p-2 overflow-y-auto shrink-0 z-10"
           >
             <div
+              id="self-player-badge"
+              class="ui-panel text-lg font-bold min-w-[200px] text-center hidden"
+              style="margin-bottom: 0.25rem"
+            ></div>
+            <div
               id="turn-info"
               class="ui-panel text-xl font-bold min-w-[200px] text-center"
               style="margin-bottom: 0.25rem"
@@ -117,8 +122,10 @@
             id="local-player-count"
             type="number"
             min="2"
+            max="66"
             step="1"
             value="2"
+            required
             class="w-full p-3 mb-5 bg-gray-700 text-white rounded border border-gray-500"
           />
           <label
@@ -131,8 +138,10 @@
             id="local-cpu-count"
             type="number"
             min="0"
+            max="2"
             step="1"
             value="0"
+            required
             class="w-full p-3 mb-5 bg-gray-700 text-white rounded border border-gray-500"
           />
           <p id="local-setup-error" class="text-red-300 mb-4" role="alert"></p>
@@ -343,6 +352,20 @@
           id="battle-result"
           class="mt-6 text-2xl font-bold text-yellow-400 h-8"
         ></div>
+      </div>
+
+      <div id="game-start-effect" aria-live="polite">
+        <div id="game-start-card">
+          <span id="game-start-title">GAME START</span>
+          <span id="game-start-subtitle">Dice Wars</span>
+        </div>
+      </div>
+
+      <div id="turn-change-effect" aria-live="polite">
+        <div id="turn-change-card">
+          <span id="turn-change-name"></span>
+          <span id="turn-change-label">TURN</span>
+        </div>
       </div>
     </div>
 

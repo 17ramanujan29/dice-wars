@@ -1,5 +1,5 @@
 import { UI_CONFIG, RENDER_CONFIG } from "../config/index.js";
-import { pixelToHex } from "../utils/hexUtils.js";
+import { getHexCenter, pointInHex } from "../utils/hexUtils.js";
 
 export class InputHandler {
   constructor(canvas, renderer, gameController) {
@@ -153,26 +153,39 @@ export class InputHandler {
       Math.hypot(pos.x - this.startPos.x, pos.y - this.startPos.y) <
       UI_CONFIG.clickTolerance
     ) {
-      const localX = (pos.x - this.renderer.camera.x) / this.renderer.camera.scale;
-      const localY = (pos.y - this.renderer.camera.y) / (this.renderer.camera.scale * RENDER_CONFIG.yScale);
-      const tHex = pixelToHex(localX, localY, this.renderer.hexSize);
+      const rect = this.canvas.getBoundingClientRect();
+      const localX = (pos.x - rect.left - this.renderer.camera.x) / this.renderer.camera.scale;
+      const localY = (pos.y - rect.top - this.renderer.camera.y) / (this.renderer.camera.scale * RENDER_CONFIG.yScale);
 
-      if (
-        tHex.col >= 0 &&
-        tHex.col < this.game.gridWidth &&
-        tHex.row >= 0 &&
-        tHex.row < this.game.gridHeight
-      ) {
-        const eHex = this.game.hexGrid[tHex.col][tHex.row];
-        if (eHex && eHex.active) {
-          if (this.onTerritoryClick) {
-            this.onTerritoryClick(eHex.territoryId);
-          } else {
-            this.game.handleTerritoryClick(eHex.territoryId);
+      let clickedTerritoryId = null;
+      let closestDistance = Infinity;
+
+      for (let col = 0; col < this.game.gridWidth; col++) {
+        for (let row = 0; row < this.game.gridHeight; row++) {
+          const hex = this.game.hexGrid[col][row];
+          if (!hex || !hex.active) continue;
+
+          const center = getHexCenter(col, row, this.renderer.hexSize);
+          if (!pointInHex(localX, localY, center.x, center.y, this.renderer.hexSize)) continue;
+
+          const dx = localX - center.x;
+          const dy = localY - center.y;
+          const distance = dx * dx + dy * dy;
+          if (distance < closestDistance) {
+            closestDistance = distance;
+            clickedTerritoryId = hex.territoryId;
           }
-        } else {
-          this.game.selectedTerritoryId = null;
         }
+      }
+
+      if (clickedTerritoryId !== null) {
+        if (this.onTerritoryClick) {
+          this.onTerritoryClick(clickedTerritoryId);
+        } else {
+          this.game.handleTerritoryClick(clickedTerritoryId);
+        }
+      } else {
+        this.game.selectedTerritoryId = null;
       }
     }
   }

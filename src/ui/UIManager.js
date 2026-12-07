@@ -1,3 +1,6 @@
+import { CONFIG } from "../config/index.js";
+import { getStandardCpuPlayerPowers } from "../ai/StandardCpu.js";
+
 export class UIManager {
   constructor() {
     this.turnInfoEl = document.getElementById("turn-info");
@@ -13,6 +16,16 @@ export class UIManager {
     this.gameResultWinnerEl = document.getElementById("game-result-winner");
     this.gameResultPlayersEl = document.getElementById("game-result-players");
     this.roomErrorModalEl = document.getElementById("room-error-modal");
+    this.battleAnimationTimer = null;
+    this.battleHideTimer = null;
+    this.selfPlayerBadgeEl = document.getElementById("self-player-badge");
+    this.gameStartEl = document.getElementById("game-start-effect");
+    this.gameStartSubtitleEl = document.getElementById("game-start-subtitle");
+    this.gameStartTimer = null;
+    this.turnChangeEl = document.getElementById("turn-change-effect");
+    this.turnChangeNameEl = document.getElementById("turn-change-name");
+    this.turnChangeTimer = null;
+    this.lastTurnPlayerId = null;
     this.modeSelectionEl = document.getElementById("mode-selection");
     this.localSetupEl = document.getElementById("local-setup");
     this.onlineSetupEl = document.getElementById("online-setup");
@@ -151,7 +164,70 @@ export class UIManager {
     }
   }
 
-  updateGameState(state, onReturnToTitle, canEndTurn = true) {
+  setSelfPlayer(player) {
+    if (!this.selfPlayerBadgeEl) return;
+    this.selfPlayerBadgeEl.classList.remove("hidden");
+    if (!player) {
+      this.selfPlayerBadgeEl.textContent = "観戦者";
+      this.selfPlayerBadgeEl.style.color = "#cbd5e1";
+      return;
+    }
+    this.selfPlayerBadgeEl.textContent = `あなた: ${player.name}`;
+    this.selfPlayerBadgeEl.style.color = player.color;
+    this.selfPlayerBadgeEl.style.textShadow = "1px 1px 2px #000";
+  }
+
+  hideSelfPlayer() {
+    if (this.selfPlayerBadgeEl) {
+      this.selfPlayerBadgeEl.classList.add("hidden");
+      this.selfPlayerBadgeEl.textContent = "";
+    }
+  }
+
+  showGameStart(subtitle = "Dice Wars", onComplete = null) {
+    if (!this.gameStartEl) {
+      onComplete?.();
+      return;
+    }
+
+    if (this.gameStartTimer !== null) {
+      clearTimeout(this.gameStartTimer);
+    }
+    if (this.gameStartSubtitleEl) {
+      this.gameStartSubtitleEl.textContent = subtitle;
+    }
+
+    this.gameStartEl.classList.remove("active");
+    void this.gameStartEl.offsetWidth;
+    this.gameStartEl.classList.add("active");
+
+    this.gameStartTimer = setTimeout(() => {
+      this.gameStartEl.classList.remove("active");
+      this.gameStartTimer = null;
+      onComplete?.();
+    }, CONFIG.ui.turnChangeDisplayMs);
+  }
+
+  showTurnChange(player) {
+    if (!this.turnChangeEl || !this.turnChangeNameEl) return;
+
+    if (this.turnChangeTimer !== null) {
+      clearTimeout(this.turnChangeTimer);
+    }
+
+    this.turnChangeNameEl.textContent = `${player.name}'s`;
+    this.turnChangeNameEl.style.color = player.color;
+    this.turnChangeEl.classList.remove("active");
+    void this.turnChangeEl.offsetWidth;
+    this.turnChangeEl.classList.add("active");
+
+    this.turnChangeTimer = setTimeout(() => {
+      this.turnChangeEl.classList.remove("active");
+      this.turnChangeTimer = null;
+    }, CONFIG.ui.turnChangeDisplayMs);
+  }
+
+  updateGameState(state, onReturnToTitle, canEndTurn = true, showCpuEvaluation = false) {
     if (state.phase === "gameover") {
       this.showGameResult(state, onReturnToTitle);
       this.endTurnBtn.style.display = "none";
@@ -160,11 +236,34 @@ export class UIManager {
     }
 
     const curr = state.players[state.currentPlayerIndex];
-    this.turnInfoEl.innerHTML = `<span style="color: ${curr.color}; text-shadow: 1px 1px 2px #000;">${curr.name}'s Turn</span>`;
+    if (
+      state.phase === "playing" &&
+      curr &&
+      this.lastTurnPlayerId !== null &&
+      curr.id !== this.lastTurnPlayerId
+    ) {
+      this.showTurnChange(curr);
+    }
+    if (curr) this.lastTurnPlayerId = curr.id;
+
+    this.turnInfoEl.replaceChildren();
+    const turnLabel = document.createElement("span");
+    turnLabel.style.color = curr.color;
+    turnLabel.style.textShadow = "1px 1px 2px #000";
+    turnLabel.textContent = `${curr.name}'s Turn`;
+    this.turnInfoEl.appendChild(turnLabel);
     this.setEndTurnAvailability(state.phase === "playing" && canEndTurn);
 
-    this.playerStatsEl.innerHTML = "";
-    state.players.forEach((p) => {
+    this.playerStatsEl.replaceChildren();
+    const cpuEvaluation = showCpuEvaluation
+      ? getStandardCpuPlayerPowers(state)
+      : null;
+    const orderedPlayers = Array.isArray(state.turnOrder)
+      ? state.turnOrder
+          .map((playerId) => state.players.find((player) => player.id === playerId))
+          .filter(Boolean)
+      : state.players;
+    orderedPlayers.forEach((p) => {
       const terrs = state.getOwnedTerritories(p.id);
       if (terrs.length === 0) return;
 
@@ -175,24 +274,45 @@ export class UIManager {
       div.className = `flex justify-between items-center gap-4 mb-1 ${p.id === state.currentPlayerIndex ? "font-bold" : "opacity-70"}`;
       div.style.color = p.color;
 
-      let badges = "";
+      const nameRow = document.createElement("span");
+      nameRow.textContent = p.name;
       if (
         state.rules.greatPower &&
         maxConn >= state.rules.greatPowerThreshold
       ) {
-        badges += `<span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded ml-2 shadow-sm border border-red-400">大国</span>`;
+        const badge = document.createElement("span");
+        badge.className = "bg-red-600 text-white text-xs px-2 py-0.5 rounded ml-2 shadow-sm border border-red-400";
+        badge.textContent = "大国";
+        nameRow.appendChild(badge);
       }
       if (
         state.rules.smallCountryBonus &&
         maxConn <= state.rules.smallCountryThreshold
       ) {
-        badges += `<span class="bg-blue-600 text-white text-xs px-2 py-0.5 rounded ml-2 shadow-sm border border-blue-400">小国</span>`;
+        const badge = document.createElement("span");
+        badge.className = "bg-blue-600 text-white text-xs px-2 py-0.5 rounded ml-2 shadow-sm border border-blue-400";
+        badge.textContent = "小国";
+        nameRow.appendChild(badge);
       }
 
-      div.innerHTML = `
-                <span>${p.name}${badges}</span>
-                <span>最大連続: <strong>${maxConn}</strong> <span class="text-xs opacity-80">(${terrs.length}領土 / 🎲${totalDice}個)</span></span>
-            `;
+      const statsRow = document.createElement("span");
+      statsRow.append("最大連続: ");
+      const maxConnStrong = document.createElement("strong");
+      maxConnStrong.textContent = String(maxConn);
+      statsRow.appendChild(maxConnStrong);
+      const diceDetails = document.createElement("span");
+      diceDetails.className = "text-xs opacity-80";
+      diceDetails.textContent = ` (${terrs.length}領土 / 🎲${totalDice}個)`;
+      statsRow.appendChild(diceDetails);
+
+      div.replaceChildren(nameRow, statsRow);
+      if (cpuEvaluation) {
+        div.append(" ");
+        const evaluationRow = document.createElement("span");
+        evaluationRow.className = "block text-xs text-yellow-300 mt-1";
+        evaluationRow.textContent = `盤面評価: ${cpuEvaluation[p.id].toFixed(1)} pt`;
+        div.appendChild(evaluationRow);
+      }
       this.playerStatsEl.appendChild(div);
     });
   }
@@ -264,10 +384,20 @@ export class UIManager {
     document.getElementById("def-score").innerText = "...";
     document.getElementById("battle-result").innerText = "";
 
+    if (this.battleAnimationTimer !== null) {
+      clearTimeout(this.battleAnimationTimer);
+    }
+    if (this.battleHideTimer !== null) {
+      clearTimeout(this.battleHideTimer);
+      this.battleHideTimer = null;
+    }
     this.battleModalEl.style.display = "block";
     this.battleModalEl.classList.add("dice-roll-anim");
-    setTimeout(
-      () => this.battleModalEl.classList.remove("dice-roll-anim"),
+    this.battleAnimationTimer = setTimeout(
+      () => {
+        this.battleModalEl.classList.remove("dice-roll-anim");
+        this.battleAnimationTimer = null;
+      },
       animationMs,
     );
   }
@@ -288,12 +418,30 @@ export class UIManager {
       resEl.style.color = "#e74c3c";
     }
 
-    setTimeout(() => {
+    if (this.battleHideTimer !== null) {
+      clearTimeout(this.battleHideTimer);
+    }
+    this.battleHideTimer = setTimeout(() => {
       this.battleModalEl.style.display = "none";
+      this.battleHideTimer = null;
     }, resultDisplayMs);
   }
 
+  cancelBattleTimers() {
+    if (this.battleAnimationTimer !== null) {
+      clearTimeout(this.battleAnimationTimer);
+      this.battleAnimationTimer = null;
+    }
+    if (this.battleHideTimer !== null) {
+      clearTimeout(this.battleHideTimer);
+      this.battleHideTimer = null;
+    }
+    this.battleModalEl.classList.remove("dice-roll-anim");
+    this.battleModalEl.style.display = "none";
+  }
+
   showInGameUI({ spectator = false } = {}) {
+    this.lastTurnPlayerId = null;
     this.startScreenEl.style.display = "none";
     this.gameResultScreenEl.classList.add("hidden");
     this.settingsModalEl.classList.add("hidden");
@@ -304,6 +452,18 @@ export class UIManager {
   }
 
   resetToStartScreen() {
+    this.cancelBattleTimers();
+    this.hideSelfPlayer();
+    if (this.gameStartTimer !== null) {
+      clearTimeout(this.gameStartTimer);
+      this.gameStartTimer = null;
+    }
+    this.gameStartEl?.classList.remove("active");
+    if (this.turnChangeTimer !== null) {
+      clearTimeout(this.turnChangeTimer);
+      this.turnChangeTimer = null;
+    }
+    this.turnChangeEl?.classList.remove("active");
     this.quitModalEl.classList.add("hidden");
     this.gameResultScreenEl.classList.add("hidden");
     this.battleModalEl.style.display = "none";
@@ -402,7 +562,7 @@ export class UIManager {
     document.getElementById("connection-status").innerText =
       lobby.role === "host" ? "ホストとして待機中" : "参加者として待機中";
     const list = document.getElementById("online-player-list");
-    list.innerHTML = "";
+    list.replaceChildren();
     lobby.players.forEach((player, index) => {
       const item = document.createElement("li");
       const name = document.createElement("span");

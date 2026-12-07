@@ -1,23 +1,20 @@
 import { DurableObject } from "cloudflare:workers";
 import { GameController } from "../../src/core/GameController.js";
-import { MapGenerator } from "../../src/core/MapGenerator.js";
 import { chooseStandardCpuAction } from "../../src/ai/StandardCpu.js";
 import { UI_CONFIG } from "../../src/config/index.js";
 import type { Player } from "../../src/models/Player.js";
 import type { Territory } from "../../src/models/Territory.js";
+import { HttpError, corsHeaders, isAllowedOrigin, jsonResponse, readJson } from "./http.js";
+import { normalizeRules, validatePlayerCapacity } from "./rules.js";
+import { RoomDirectory } from "./room-directory.js";
+
+export { RoomDirectory };
 
 const DIRECTORY_ID = "active-rooms";
 const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
 const CPU_ACTION_DELAY_MS = 350;
+const CPU_TURN_CHANGE_DELAY_MS = UI_CONFIG.turnChangeDisplayMs;
 const CPU_ATTACK_DELAY_MS = UI_CONFIG.battleResultDisplayMs + 500;
-const RULE_KEYS = [
-  "greatPower",
-  "latterBonusDice",
-  "latterBonusDice2",
-  "smallCountryBonus",
-  "eightDiceAdjacentLimit",
-  "eightDiceCountLimit",
-];
 
 type PlayerInfo = {
   id: number;
@@ -37,6 +34,8 @@ type RoomState = {
   started: boolean;
   finished: boolean;
   cpuStepAt?: number;
+  cpuPaused?: boolean;
+  cpuPendingBattle?: { sourceId: number; targetId: number };
   actors: Record<string, Actor>;
   snapshot: ReturnType<GameController["createSnapshot"]> | null;
 };
@@ -47,128 +46,23 @@ interface Env {
   FRONTEND_ORIGINS?: string;
 }
 
-class HttpError extends Error {
-  readonly publicMessage: string;
-
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(`DO_HTTP_ERROR:${status}:${message}`);
-    this.name = "HttpError";
-    this.publicMessage = message;
-  }
-}
-
-function jsonResponse(
-  body: unknown,
-  status = 200,
-  headers: HeadersInit = {},
-): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-      ...headers,
-    },
-  });
-}
-
-function corsHeaders(origin: string | null, env: Env): Headers {
-  const headers = new Headers({ vary: "Origin" });
-  if (origin && isAllowedOrigin(origin, env.FRONTEND_ORIGINS)) {
-    headers.set("access-control-allow-origin", origin);
-    headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
-    headers.set(
-      "access-control-allow-headers",
-      "content-type, authorization",
-    );
-    headers.set("access-control-max-age", "86400");
-  }
-  return headers;
-}
-
-function isAllowedOrigin(origin: string, configuredOrigins = ""): boolean {
-  try {
-    const url = new URL(origin);
-    return (
-      url.origin === "https://17ramanujan29.github.io" ||
-      (url.protocol === "http:" &&
-        (url.hostname === "localhost" || url.hostname === "127.0.0.1")) ||
-      (url.protocol === "https:" &&
-        (url.hostname.endsWith(".pages.dev") ||
-          url.hostname.endsWith(".workers.dev"))) ||
-      configuredOrigins
-        .split(",")
-        .map((allowedOrigin) => allowedOrigin.trim())
-        .some((allowedOrigin) => allowedOrigin === url.origin)
-    );
-  } catch {
-    return false;
-  }
-}
-
-function normalizePlayerName(value: unknown): string {
-  if (typeof value !== "string") return "Player";
+function normalizePlayerName(value: unknown, fallback = "Player"): string {
+  if (typeof value !== "string") return fallback;
   const name = value.trim().slice(0, 16);
-  return name || "Player";
+  return name || fallback;
 }
 
-function validatePlayerCapacity(playerCount: number): void {
-  try {
-    MapGenerator.getDimensions(playerCount * 9);
-  } catch (error) {
-    if (error instanceof RangeError) {
-      throw new HttpError("マップ容量を超える参加人数です。", 409);
-    }
-    throw error;
+function createRandomTurnOrder(playerCount: number): number[] {
+  const turnOrder = Array.from({ length: playerCount }, (_, id) => id);
+  for (let i = turnOrder.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [turnOrder[i], turnOrder[j]] = [turnOrder[j], turnOrder[i]];
   }
-}
-
-function normalizeRules(value: unknown): Record<string, boolean | number> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new HttpError("ルール設定が正しくありません。", 400);
+  const unchanged = turnOrder.every((id, index) => id === index);
+  if (unchanged && turnOrder.length > 1) {
+    turnOrder.push(turnOrder.shift()!);
   }
-  const input = value as Record<string, unknown>;
-  const rules: Record<string, boolean | number> = {};
-  for (const key of RULE_KEYS) {
-    if (input[key] !== undefined && typeof input[key] !== "boolean") {
-      throw new HttpError("ルール設定が正しくありません。", 400);
-    }
-    rules[key] = input[key] === true;
-  }
-  for (const [key, min, max] of [
-    ["greatPowerThreshold", 1, 36],
-    ["smallCountryThreshold", 1, 36],
-    ["eightDiceCountLimitValue", 1, 36],
-  ] as const) {
-    if (input[key] !== undefined) {
-      const number = Number(input[key]);
-      if (!Number.isInteger(number) || number < min || number > max) {
-        throw new HttpError("ルール設定が正しくありません。", 400);
-      }
-      rules[key] = number;
-    }
-  }
-  return rules;
-}
-
-async function readJson(request: Request): Promise<Record<string, unknown>> {
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > 16_384) {
-    throw new HttpError("リクエストが大きすぎます。", 413);
-  }
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    throw new HttpError("JSON形式のリクエストが必要です。", 400);
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new HttpError("リクエスト形式が正しくありません。", 400);
-  }
-  return value as Record<string, unknown>;
+  return turnOrder;
 }
 
 function randomRoomCode(): string {
@@ -202,6 +96,14 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const directory = env.ROOM_DIRECTORY.getByName(DIRECTORY_ID);
     return jsonResponse({ rooms: await directory.listRooms() });
   }
+
+  if (request.method === "GET" && /^\/api\/rooms\/\d{6}\/status$/.test(url.pathname)) {
+    const roomId = url.pathname.split("/")[3];
+    const room = env.GAME_ROOMS.getByName(roomId);
+    const status = await room.getStatus();
+    if (!status) throw new HttpError("ルームが見つかりません。", 404);
+    return jsonResponse(status);
+  }
   if (request.method === "GET" && url.pathname === "/health") {
     return jsonResponse({ status: "ok" });
   }
@@ -224,7 +126,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       const room = getRoomStub(env, roomId);
       const host = await room.createRoom(
         roomId,
-        normalizePlayerName(body.name),
+        normalizePlayerName(body.name, "Player1"),
         token,
       );
       await directory.updateRoom(roomId, host);
@@ -251,7 +153,10 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const token = randomToken();
     const result =
       segments[3] === "join"
-        ? await room.joinRoom(normalizePlayerName(body.name), token)
+        ? await room.joinRoom(
+            typeof body.name === "string" ? body.name : "",
+            token,
+          )
         : await room.joinAsSpectator(token);
     if (result.started || segments[3] === "join") {
       const directory = env.ROOM_DIRECTORY.getByName(DIRECTORY_ID);
@@ -281,70 +186,6 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   }
 
   throw new HttpError("APIが見つかりません。", 404);
-}
-
-export class RoomDirectory extends DurableObject<Env> {
-  private readonly rooms = this.ctx.storage;
-
-  async listRooms(): Promise<
-    Array<{ roomId: string; players: PlayerInfo[]; playerCount: number }>
-  > {
-    const entries = await this.rooms.list<{
-      roomId: string;
-      players: PlayerInfo[];
-      started: boolean;
-      finished: boolean;
-      lastActivity: number;
-    }>({ prefix: "room:" });
-    const now = Date.now();
-    const active = Array.from(entries.values())
-      .filter(
-        (room) =>
-          room.started &&
-          !room.finished &&
-          now - room.lastActivity < ROOM_TTL_MS,
-      )
-      .map((room) => ({
-        roomId: room.roomId,
-        players: room.players,
-        playerCount: room.players.length,
-      }));
-    return active;
-  }
-
-  async reserveRoom(roomId: string): Promise<boolean> {
-    const key = `room:${roomId}`;
-    if (await this.rooms.get(key)) return false;
-    await this.rooms.put(key, {
-      roomId,
-      players: [],
-      started: false,
-      finished: false,
-      lastActivity: Date.now(),
-    });
-    return true;
-  }
-
-  async updateRoom(
-    roomId: string,
-    room: Pick<RoomState, "players" | "started" | "lastActivity"> & {
-      finished?: boolean;
-    },
-  ): Promise<void> {
-    const key = `room:${roomId}`;
-    if (!(await this.rooms.get(key))) return;
-    await this.rooms.put(key, {
-      roomId,
-      players: room.players.map(({ id, name }) => ({ id, name })),
-      started: room.started,
-      finished: room.finished ?? false,
-      lastActivity: room.lastActivity,
-    });
-  }
-
-  async removeRoom(roomId: string): Promise<void> {
-    await this.rooms.delete(`room:${roomId}`);
-  }
 }
 
 export class MyDurableObject extends DurableObject<Env> {
@@ -394,7 +235,10 @@ export class GameRoom extends DurableObject<Env> {
 
   private async updateDirectory(): Promise<void> {
     if (!this.roomState) return;
-    await this.directory.updateRoom(this.roomState.roomId, this.roomState);
+    await this.directory.updateRoom(this.roomState.roomId, {
+      ...this.roomState,
+      phase: this.game?.phase ?? this.roomState.snapshot?.phase,
+    });
   }
 
   private metadata(): {
@@ -449,7 +293,10 @@ export class GameRoom extends DurableObject<Env> {
     if (state.started) throw new HttpError("ゲーム開始後は参加できません。", 409);
     validatePlayerCapacity(state.players.length + 1);
     const playerId = state.players.length;
-    state.players.push({ id: playerId, name });
+    state.players.push({
+      id: playerId,
+      name: normalizePlayerName(name, `Player${playerId + 1}`),
+    });
     state.actors[await hashToken(token)] = { role: "player", playerId };
     await this.saveState();
     await this.updateDirectory();
@@ -574,8 +421,10 @@ export class GameRoom extends DurableObject<Env> {
             isAI: player.isAI || false,
             cpuProfile: player.cpuProfile || "standard",
           })),
+          createRandomTurnOrder(state.players.length),
         );
         state.started = true;
+        this.scheduleCpuTurn(CPU_ACTION_DELAY_MS + CPU_TURN_CHANGE_DELAY_MS);
         await this.saveState();
         await this.updateDirectory();
         this.broadcast({
@@ -583,6 +432,28 @@ export class GameRoom extends DurableObject<Env> {
           snapshot: state.snapshot,
           players: state.players,
         });
+        return;
+      }
+
+      if (payload.type === "cpu-pause") {
+        if (actor.role !== "player" || !state.started) {
+          throw new HttpError("CPUを停止できません。", 409);
+        }
+        state.cpuPaused = true;
+        delete state.cpuStepAt;
+        await this.saveState();
+        await this.updateDirectory();
+        return;
+      }
+
+      if (payload.type === "cpu-resume") {
+        if (actor.role !== "player" || !state.started) {
+          throw new HttpError("CPUを再開できません。", 409);
+        }
+        state.cpuPaused = false;
+        this.scheduleCpuTurn(CPU_ACTION_DELAY_MS);
+        await this.saveState();
+        await this.updateDirectory();
         return;
       }
 
@@ -696,6 +567,13 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   webSocketClose(socket: WebSocket): void {
+    const attachment = (socket.deserializeAttachment() || {}) as {
+      actorKey?: string;
+    };
+    if (attachment.actorKey) {
+      void this.leaveRoom(socket, attachment.actorKey);
+      return;
+    }
     try {
       socket.close();
     } catch (error) {
@@ -714,6 +592,26 @@ export class GameRoom extends DurableObject<Env> {
       return;
     }
     delete state.actors[actorKey];
+
+    if (state.started) {
+      const remainingPlayers = Object.values(state.actors).filter(
+        (currentActor) => currentActor.role === "player",
+      );
+      if (remainingPlayers.length === 0) {
+        state.finished = true;
+        if (this.game) this.game.phase = "gameover";
+        await this.saveState();
+        await this.directory.removeRoom(state.roomId);
+        await this.ctx.storage.deleteAll();
+        for (const currentSocket of this.ctx.getWebSockets()) {
+          currentSocket.serializeAttachment({ authenticated: false });
+          currentSocket.close(1000, "対戦に参加しているプレイヤーが退出したためルームを終了しました。");
+        }
+        this.roomState = null;
+        this.game = null;
+        return;
+      }
+    }
 
     if (actor.role === "player" && !state.started) {
       state.players.splice(actor.playerId, 1);
@@ -836,13 +734,38 @@ export class GameRoom extends DurableObject<Env> {
     }
   }
 
+  async getStatus(): Promise<{ started: boolean; finished: boolean; phase: string; activeHumanCount: number } | null> {
+    try {
+      const state = await this.loadState();
+      const activeHumanIds = new Set<number>();
+      for (const socket of this.ctx.getWebSockets()) {
+        const attachment = (socket.deserializeAttachment() || {}) as {
+          authenticated?: boolean;
+          actor?: { role: "player"; playerId: number } | { role: "spectator"; playerId: null };
+        };
+        if (attachment.authenticated && attachment.actor?.role === "player") {
+          activeHumanIds.add(attachment.actor.playerId);
+        }
+      }
+      const activeHumanCount = activeHumanIds.size;
+      return {
+        started: state.started,
+        finished: state.finished,
+        phase: this.game?.phase ?? state.snapshot?.phase ?? "start",
+        activeHumanCount,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private send(socket: WebSocket, message: unknown): void {
     if (socket.readyState !== WebSocket.OPEN) return;
     socket.send(JSON.stringify(message));
   }
 
-  private scheduleCpuTurn(delayMs = CPU_ACTION_DELAY_MS): void {
-    if (!this.roomState || !this.game) return;
+  private scheduleCpuTurn(delayMs = CPU_ACTION_DELAY_MS + CPU_TURN_CHANGE_DELAY_MS): void {
+    if (!this.roomState || !this.game || this.roomState.cpuPaused) return;
     const currentPlayer = this.game.players[this.game.currentPlayerIndex];
     if (this.game.phase === "playing" && currentPlayer?.isAI) {
       this.roomState.cpuStepAt = Date.now() + delayMs;
@@ -852,17 +775,35 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   private runCpuStep(): void {
-    if (!this.game || this.game.phase !== "playing") return;
+    if (!this.game || !this.roomState || this.game.phase !== "playing" || this.roomState.cpuPaused) return;
+    const roomState = this.roomState;
     const player = this.game.players[this.game.currentPlayerIndex];
     if (!player?.isAI) return;
 
-    const action = chooseStandardCpuAction(this.game, player.id);
-    if (action.type === "attack") {
+    if (roomState.cpuPendingBattle) {
+      const { sourceId, targetId } = roomState.cpuPendingBattle;
+      delete roomState.cpuPendingBattle;
       this.game.initiateBattle(
-        this.game.territories[action.sourceTerritoryId],
-        this.game.territories[action.targetTerritoryId],
+        this.game.territories[sourceId],
+        this.game.territories[targetId],
       );
       this.scheduleCpuTurn(CPU_ATTACK_DELAY_MS);
+      return;
+    }
+
+    const action = chooseStandardCpuAction(this.game, player.id);
+    if (action.type === "attack") {
+      const source = this.game.territories[action.sourceTerritoryId];
+      const target = this.game.territories[action.targetTerritoryId];
+      this.game.selectedTerritoryId = source.id;
+      this.game.cpuBattleTargetTerritoryId = target.id;
+      roomState.cpuPendingBattle = { sourceId: source.id, targetId: target.id };
+      this.broadcast({
+        type: "battle-select",
+        source: source.serialize(),
+        target: target.serialize(),
+      });
+      this.scheduleCpuTurn(UI_CONFIG.battleSelectionMs);
     } else {
       this.game.endTurn();
       this.scheduleCpuTurn();

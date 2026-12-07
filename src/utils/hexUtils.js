@@ -69,6 +69,28 @@ export function pixelToHex(px, py, hexSize) {
 }
 
 /**
+ * 指定座標が六角形ポリゴンの内側にあるか判定する。
+ */
+export function pointInHex(px, py, centerX, centerY, hexSize) {
+    let inside = false;
+
+    for (let i = 0, j = 5; i < 6; j = i++) {
+        const iRad = (Math.PI / 180) * (60 * i);
+        const jRad = (Math.PI / 180) * (60 * j);
+        const ix = centerX + hexSize * Math.cos(iRad);
+        const iy = centerY + hexSize * Math.sin(iRad);
+        const jx = centerX + hexSize * Math.cos(jRad);
+        const jy = centerY + hexSize * Math.sin(jRad);
+
+        const intersects = ((iy > py) !== (jy > py))
+            && px < ((jx - ix) * (py - iy)) / ((jy - iy) || 1) + ix;
+        if (intersects) inside = !inside;
+    }
+
+    return inside;
+}
+
+/**
  * フローティングポイントの六角形座標を整数座標に丸める
  * @param {number} q - q座標
  * @param {number} r - r座標

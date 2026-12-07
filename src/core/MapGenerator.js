@@ -7,6 +7,30 @@ import { Territory } from '../models/Territory.js';
  * すべてのメソッドが静的であり、インスタンス化せずに利用可能
  */
 export class MapGenerator {
+    static getMaxPlayerCount() {
+        let playerCount = 1;
+        const maxPlayerCount = Math.floor(
+            GAME_CONFIG.maxMapCells /
+            (
+                GAME_CONFIG.targetHexesPerTerritory *
+                GAME_CONFIG.initialTerritoriesPerPlayer
+            ),
+        );
+
+        for (let candidate = 2; candidate <= maxPlayerCount; candidate++) {
+            try {
+                MapGenerator.getDimensions(
+                    candidate * GAME_CONFIG.initialTerritoriesPerPlayer,
+                );
+                playerCount = candidate;
+            } catch (error) {
+                if (!(error instanceof RangeError)) throw error;
+                break;
+            }
+        }
+        return playerCount;
+    }
+
     static getDimensions(numTerritories) {
         if (!Number.isSafeInteger(numTerritories) || numTerritories < 1) {
             throw new RangeError('numTerritories must be a positive safe integer');

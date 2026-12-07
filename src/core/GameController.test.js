@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GameController } from './GameController.js';
+import { MapGenerator } from './MapGenerator.js';
 import { GAME_CONFIG } from '../config/index.js';
 import { getValidNeighbors } from '../utils/hexUtils.js';
 import {
@@ -16,6 +17,18 @@ function createSeededRandom(seed) {
 }
 
 describe('GameController initial dice assignment', () => {
+  it('limits the maximum player count to the map cell capacity', () => {
+    expect(MapGenerator.getMaxPlayerCount()).toBe(56);
+    expect(MapGenerator.getDimensions(
+      56 * GAME_CONFIG.initialTerritoriesPerPlayer,
+    )).toEqual({ width: 150, height: 113 });
+    expect(() =>
+      MapGenerator.getDimensions(
+        57 * GAME_CONFIG.initialTerritoriesPerPlayer,
+      ),
+    ).toThrow(RangeError);
+  });
+
   it('scales setup and latter-player bonuses for games with more than four players', () => {
     expect(GAME_CONFIG.playerSetupMap[5]).toEqual({ terr: 45, dice: 30 });
     expect(GAME_CONFIG.playerSetupMap[6]).toEqual({ terr: 54, dice: 30 });
@@ -175,6 +188,21 @@ describe('GameController initial dice assignment', () => {
     expect(game.getOwnedTerritories(0)).toHaveLength(4);
     expect(game.getOwnedTerritories(1)).toHaveLength(4);
     expect(game.territories.every((territory) => territory.dice === 2)).toBe(true);
+  });
+});
+
+describe('GameController turn order', () => {
+  it('uses and advances through a provided turn order', () => {
+    const game = new GameController({ resolveBattlesImmediately: true });
+    game.startGame(3, {}, ['A', 'B', 'C'], [], [2, 0, 1]);
+
+    expect(game.currentPlayerIndex).toBe(2);
+
+    game.endTurn();
+    expect(game.currentPlayerIndex).toBe(0);
+
+    game.endTurn();
+    expect(game.currentPlayerIndex).toBe(1);
   });
 });
 
