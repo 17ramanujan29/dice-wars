@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { GameController } from "../../src/core/GameController.js";
+import { MapGenerator } from "../../src/core/MapGenerator.js";
 import { chooseStandardCpuAction } from "../../src/ai/StandardCpu.js";
 import { UI_CONFIG } from "../../src/config/index.js";
 import type { Player } from "../../src/models/Player.js";
@@ -7,7 +8,6 @@ import type { Territory } from "../../src/models/Territory.js";
 
 const DIRECTORY_ID = "active-rooms";
 const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
-const MAX_PLAYERS = 4;
 const CPU_ACTION_DELAY_MS = 350;
 const CPU_ATTACK_DELAY_MS = UI_CONFIG.battleResultDisplayMs + 500;
 const RULE_KEYS = [
@@ -113,6 +113,17 @@ function normalizePlayerName(value: unknown): string {
   if (typeof value !== "string") return "Player";
   const name = value.trim().slice(0, 16);
   return name || "Player";
+}
+
+function validatePlayerCapacity(playerCount: number): void {
+  try {
+    MapGenerator.getDimensions(playerCount * 9);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      throw new HttpError("マップ容量を超える参加人数です。", 409);
+    }
+    throw error;
+  }
 }
 
 function normalizeRules(value: unknown): Record<string, boolean | number> {
@@ -436,9 +447,7 @@ export class GameRoom extends DurableObject<Env> {
   }> {
     const state = await this.loadState();
     if (state.started) throw new HttpError("ゲーム開始後は参加できません。", 409);
-    if (state.players.length >= MAX_PLAYERS) {
-      throw new HttpError("このルームは満員です。", 409);
-    }
+    validatePlayerCapacity(state.players.length + 1);
     const playerId = state.players.length;
     state.players.push({ id: playerId, name });
     state.actors[await hashToken(token)] = { role: "player", playerId };
@@ -552,8 +561,8 @@ export class GameRoom extends DurableObject<Env> {
         if (actor.role !== "player" || actor.playerId !== 0 || state.started) {
           throw new HttpError("ゲームを開始できません。", 403);
         }
-        if (state.players.length < 2 || state.players.length > MAX_PLAYERS) {
-          throw new HttpError("ゲーム開始には2〜4人の参加者が必要です。", 409);
+        if (state.players.length < 2) {
+          throw new HttpError("ゲーム開始には2人以上の参加者が必要です。", 409);
         }
         this.game = new GameController({ resolveBattlesImmediately: true });
         this.setGameEvents();
@@ -602,9 +611,7 @@ export class GameRoom extends DurableObject<Env> {
             throw new HttpError("CPUを変更できません。", 403);
           }
           if (payload.type === "add-cpu") {
-            if (state.players.length >= MAX_PLAYERS) {
-              throw new HttpError("参加人数は4人までです。", 409);
-            }
+            validatePlayerCapacity(state.players.length + 1);
             const cpuNumber =
               state.players.filter((player) => player.isAI).length + 1;
             state.players.push({

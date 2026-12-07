@@ -1,9 +1,12 @@
 {
   "name": "dicewars-refactored",
   "version": "1.0.0",
+  "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "simulate:cpu": "node scripts/simulate-cpu.mjs",
+    "optimize:cpu": "node scripts/optimize-cpu.mjs"
   },
   "devDependencies": {
     "jsdom": "^30.0.1",

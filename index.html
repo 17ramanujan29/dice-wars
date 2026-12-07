@@ -105,43 +105,43 @@
 
         <div id="local-setup" class="start-panel hidden">
           <h2 class="text-2xl font-bold mb-6 text-center text-white">
-            ローカルの人数を選択
+            ローカル対戦の人数を設定
           </h2>
-          <div class="flex justify-center gap-4 mb-8">
-            <button
-              class="player-btn bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded w-16 h-16 text-xl"
-              data-players="2"
-            >
-              2
-            </button>
-            <button
-              class="player-btn bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded w-16 h-16 text-xl"
-              data-players="3"
-            >
-              3
-            </button>
-            <button
-              class="player-btn bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded w-16 h-16 text-xl"
-              data-players="4"
-            >
-              4
-            </button>
-          </div>
+          <label
+            for="local-player-count"
+            class="block text-left text-gray-300 mb-2"
+          >
+            プレイヤー人数（2人以上）
+          </label>
+          <input
+            id="local-player-count"
+            type="number"
+            min="2"
+            step="1"
+            value="2"
+            class="w-full p-3 mb-5 bg-gray-700 text-white rounded border border-gray-500"
+          />
           <label
             for="local-cpu-count"
             class="block text-left text-gray-300 mb-2"
           >
-            CPUの人数（人間プレイヤーを1人以上含めてください）
+            CPUの人数（全員CPUにするとCPU同士の対戦を観戦できます）
           </label>
-          <select
+          <input
             id="local-cpu-count"
+            type="number"
+            min="0"
+            step="1"
+            value="0"
             class="w-full p-3 mb-5 bg-gray-700 text-white rounded border border-gray-500"
+          />
+          <p id="local-setup-error" class="text-red-300 mb-4" role="alert"></p>
+          <button
+            id="start-local-game-btn"
+            class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded mb-4"
           >
-            <option value="0">0人</option>
-            <option value="1">1人</option>
-            <option value="2">2人</option>
-            <option value="3">3人</option>
-          </select>
+            ゲーム開始
+          </button>
           <button
             id="open-settings-btn"
             class="bg-gray-700 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded mb-4 border border-gray-500"
@@ -215,17 +215,30 @@
             オンラインロビー
           </h2>
           <p id="connection-status" class="text-gray-300 mb-2">接続中...</p>
-          <p class="text-gray-300">
-            ルームコード:
+          <div class="flex items-center justify-center gap-3 text-gray-300">
+            <span>ルームコード:</span>
             <strong id="room-code" class="text-yellow-300 tracking-widest"
               >---</strong
             >
-          </p>
+            <button
+              id="copy-room-code-btn"
+              type="button"
+              class="bg-gray-700 hover:bg-gray-600 text-white font-bold py-1 px-3 rounded border border-gray-500"
+            >
+              コピー
+            </button>
+          </div>
+          <p
+            id="room-code-copy-status"
+            class="text-sm min-h-5"
+            role="status"
+            aria-live="polite"
+          ></p>
           <div class="mt-5 text-left">
             <div class="flex items-center justify-between text-gray-300 mb-2">
               <span>現在の参加人数</span>
               <strong id="online-player-count" class="text-yellow-300"
-                >1 / 4人</strong
+                >1人</strong
               >
             </div>
             <h3 class="text-gray-300 mt-4 mb-2">参加者</h3>
@@ -394,6 +407,22 @@
             id="latter-handicap-rule-2"
             class="w-6 h-6 cursor-pointer accent-orange-500 rule-toggle disabled:opacity-50 disabled:cursor-not-allowed"
             data-rule="latterBonusDice2"
+          />
+        </div>
+        <div
+          class="flex items-center justify-between mb-4 p-3 bg-gray-900 rounded"
+        >
+          <label
+            for="cpu-balanced-initial-bonus-rule"
+            class="text-white font-bold cursor-pointer"
+            title="CPUの初期2行動を手番順に試行評価し、全体の初期ダイス総数を保ってプレイヤー間で移動します。従来の後手ボーナスとは併用されません。"
+            >CPU評価による初期バランス</label
+          >
+          <input
+            type="checkbox"
+            id="cpu-balanced-initial-bonus-rule"
+            class="w-6 h-6 cursor-pointer accent-green-500 rule-toggle disabled:opacity-50 disabled:cursor-not-allowed"
+            data-rule="cpuBalancedInitialBonus"
           />
         </div>
         <div

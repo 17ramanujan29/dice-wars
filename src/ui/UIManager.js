@@ -26,6 +26,9 @@ export class UIManager {
     this.smallCountryThresholdInput = document.getElementById("small-country-threshold");
     this.latterBonusDiceCb = document.getElementById("latter-handicap-rule");
     this.latterBonusDice2Cb = document.getElementById("latter-handicap-rule-2");
+    this.cpuBalancedInitialBonusCb = document.getElementById(
+      "cpu-balanced-initial-bonus-rule",
+    );
     this.eightDiceAdjacentLimitCb = document.getElementById("eight-dice-adjacent-limit-rule");
     this.eightDiceCountLimitCb = document.getElementById("eight-dice-count-limit-rule");
     this.eightDiceCountLimitInput = document.getElementById("eight-dice-count-limit");
@@ -74,6 +77,7 @@ export class UIManager {
         !editable || !this.smallCountryRuleCb.checked;
       this.latterBonusDiceCb.disabled = !editable;
       this.latterBonusDice2Cb.disabled = !editable;
+      this.cpuBalancedInitialBonusCb.disabled = !editable;
       this.eightDiceCountLimitInput.disabled =
         !editable || !this.eightDiceCountLimitCb.checked;
     } else {
@@ -81,6 +85,7 @@ export class UIManager {
       this.smallCountryThresholdInput.disabled = !editable;
       this.latterBonusDiceCb.disabled = !editable;
       this.latterBonusDice2Cb.disabled = !editable;
+      this.cpuBalancedInitialBonusCb.disabled = !editable;
       this.eightDiceCountLimitInput.disabled = !editable;
     }
   }
@@ -103,6 +108,10 @@ export class UIManager {
       }
       if (this.rules.latterBonusDice2 !== undefined) {
         this.latterBonusDice2Cb.checked = this.rules.latterBonusDice2;
+      }
+      if (this.rules.cpuBalancedInitialBonus !== undefined) {
+        this.cpuBalancedInitialBonusCb.checked =
+          this.rules.cpuBalancedInitialBonus;
       }
       if (this.rules.eightDiceAdjacentLimit !== undefined) {
         this.eightDiceAdjacentLimitCb.checked = this.rules.eightDiceAdjacentLimit;
@@ -344,6 +353,7 @@ export class UIManager {
   showOnlineLobby(lobby) {
     this.hideStartPanels();
     this.onlineLobbyEl.classList.remove("hidden");
+    this.showRoomCodeCopyStatus("");
 
     // ホストから受信したルール設定を保存
     if (lobby.rules) {
@@ -361,6 +371,10 @@ export class UIManager {
       }
       if (this.rules.latterBonusDice2 !== undefined) {
         this.latterBonusDice2Cb.checked = this.rules.latterBonusDice2;
+      }
+      if (this.rules.cpuBalancedInitialBonus !== undefined) {
+        this.cpuBalancedInitialBonusCb.checked =
+          this.rules.cpuBalancedInitialBonus;
       }
       if (this.rules.eightDiceAdjacentLimit !== undefined) {
         this.eightDiceAdjacentLimitCb.checked = this.rules.eightDiceAdjacentLimit;
@@ -407,11 +421,11 @@ export class UIManager {
     const addCpuButton = document.getElementById("add-online-cpu-btn");
     const removeCpuButton = document.getElementById("remove-online-cpu-btn");
     document.getElementById("online-player-count").innerText =
-      `${lobby.players.length} / 4人`;
-    addCpuButton.disabled = !isHost || lobby.players.length >= 4;
+      `${lobby.players.length}人`;
+    addCpuButton.disabled = !isHost;
     removeCpuButton.disabled =
       !isHost || !lobby.players.some((player) => player.isAI);
-    addCpuButton.title = lobby.players.length >= 4 ? "参加人数は4人までです" : "";
+    addCpuButton.title = "";
     document.getElementById("online-settings-btn").disabled = false;
     document.getElementById("start-online-btn").disabled =
       !isHost || lobby.players.length < 2;
@@ -444,6 +458,13 @@ export class UIManager {
 
   clearOnlineError() {
     document.getElementById("online-error").innerText = "";
+  }
+
+  showRoomCodeCopyStatus(message, isError = false) {
+    const status = document.getElementById("room-code-copy-status");
+    status.textContent = message;
+    status.classList.toggle("text-red-300", isError);
+    status.classList.toggle("text-green-300", !isError);
   }
 
   showSpectatorRooms(rooms) {

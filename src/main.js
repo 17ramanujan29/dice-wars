@@ -282,17 +282,27 @@ function setupEventListeners() {
       }),
     );
 
-  // プレイヤー数選択
-  document.querySelectorAll(".player-btn").forEach((button) => {
-    button.addEventListener("click", (event) => {
-      const playerCount = parseInt(event.currentTarget.dataset.players, 10);
-      const cpuCount = Math.min(
-        parseInt(document.getElementById("local-cpu-count").value, 10),
-        playerCount - 1,
-      );
-      document.getElementById("local-cpu-count").value = String(cpuCount);
+  const playerCountInput = document.getElementById("local-player-count");
+  const cpuCountInput = document.getElementById("local-cpu-count");
+  document.getElementById("start-local-game-btn").addEventListener("click", () => {
+    const playerCount = Number(playerCountInput.value);
+    const cpuCount = Number(cpuCountInput.value);
+    const errorEl = document.getElementById("local-setup-error");
+    if (!Number.isSafeInteger(playerCount) || playerCount < 2) {
+      errorEl.textContent = "プレイヤー人数は2人以上の整数で入力してください。";
+      return;
+    }
+    if (!Number.isSafeInteger(cpuCount) || cpuCount < 0 || cpuCount > playerCount) {
+      errorEl.textContent = "CPUの人数は0人以上、プレイヤー人数以下にしてください。";
+      return;
+    }
+    errorEl.textContent = "";
+    try {
       startLocalGame(playerCount, cpuCount);
-    });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errorEl.textContent = `ゲームを開始できませんでした: ${message}`;
+    }
   });
 
   // オンラインルーム作成
@@ -322,6 +332,33 @@ function setupEventListeners() {
   document.getElementById("room-code-input").addEventListener("input", (event) => {
     event.target.value = event.target.value.replace(/[^0-9]/g, "").slice(0, 6);
   });
+
+  document
+    .getElementById("copy-room-code-btn")
+    .addEventListener("click", async () => {
+      const roomCode = document.getElementById("room-code").innerText.trim();
+      if (!/^[0-9]{6}$/.test(roomCode)) {
+        ui.showRoomCodeCopyStatus("コピーできるルームコードがありません。", true);
+        return;
+      }
+      if (!navigator.clipboard?.writeText) {
+        ui.showRoomCodeCopyStatus(
+          "このブラウザーではクリップボードを利用できません。",
+          true,
+        );
+        return;
+      }
+
+      try {
+        await navigator.clipboard.writeText(roomCode);
+        ui.showRoomCodeCopyStatus("ルームコードをコピーしました。");
+      } catch {
+        ui.showRoomCodeCopyStatus(
+          "コピーに失敗しました。ブラウザーのクリップボード権限を確認してください。",
+          true,
+        );
+      }
+    });
 
   // オンラインルーム参加
   document
@@ -488,6 +525,16 @@ function setupRuleSync() {
   ui.eightDiceCountLimitCb.addEventListener("change", (event) =>
     ui.syncRuleToggleInput(event.target, ui.eightDiceCountLimitInput),
   );
+  ui.cpuBalancedInitialBonusCb.addEventListener("change", () => {
+    if (!ui.cpuBalancedInitialBonusCb.checked) return;
+    ui.latterBonusDiceCb.checked = false;
+    ui.latterBonusDice2Cb.checked = false;
+  });
+  [ui.latterBonusDiceCb, ui.latterBonusDice2Cb].forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) ui.cpuBalancedInitialBonusCb.checked = false;
+    });
+  });
 }
 
 /**

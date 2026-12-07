@@ -60,3 +60,20 @@ describe("UIManager game result screen", () => {
     expect(onReturnToTitle).toHaveBeenCalledOnce();
   });
 });
+
+describe("UIManager room code copy status", () => {
+  it("announces copy success and failure with matching status colors", () => {
+    document.body.innerHTML = '<p id="room-code-copy-status"></p>';
+    const ui = new UIManager();
+    const status = document.getElementById("room-code-copy-status");
+
+    ui.showRoomCodeCopyStatus("ルームコードをコピーしました。");
+    expect(status.textContent).toBe("ルームコードをコピーしました。");
+    expect(status.classList.contains("text-green-300")).toBe(true);
+
+    ui.showRoomCodeCopyStatus("コピーできませんでした。", true);
+    expect(status.textContent).toBe("コピーできませんでした。");
+    expect(status.classList.contains("text-red-300")).toBe(true);
+    expect(status.classList.contains("text-green-300")).toBe(false);
+  });
+});
