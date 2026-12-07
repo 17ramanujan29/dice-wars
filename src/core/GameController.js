@@ -11,11 +11,37 @@ import {
 const INITIAL_TERRITORY_SWAP_CANDIDATES = 48;
 const MAX_INITIAL_TERRITORY_SWAP_PASSES = 2;
 
+function getPlayerColor(playerIndex) {
+  if (RENDER_CONFIG.colors[playerIndex]) {
+    return RENDER_CONFIG.colors[playerIndex];
+  }
+
+  const hue = (playerIndex * 137.508) % 360;
+  const chroma = 0.7;
+  const secondary = chroma * (1 - Math.abs((hue / 60) % 2 - 1));
+  const match = 0.55 - chroma / 2;
+  const rgb =
+    hue < 60 ? [chroma, secondary, 0] :
+      hue < 120 ? [secondary, chroma, 0] :
+        hue < 180 ? [0, chroma, secondary] :
+          hue < 240 ? [0, secondary, chroma] :
+            hue < 300 ? [secondary, 0, chroma] : [chroma, 0, secondary];
+  return `#${rgb
+    .map((channel) =>
+      Math.round((channel + match) * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+}
+
 export class GameController {
   constructor({ resolveBattlesImmediately = false, random = Math.random } = {}) {
     this.players = [];
     this.territories = [];
     this.hexGrid = [];
+    this.gridWidth = GAME_CONFIG.gridWidth;
+    this.gridHeight = GAME_CONFIG.gridHeight;
     this.currentPlayerIndex = 0;
     this.selectedTerritoryId = null;
     this.phase = "start"; // 'start', 'playing', 'battling', 'gameover'
@@ -38,13 +64,19 @@ export class GameController {
   startGame(numPlayers, rules, playerNames = [], playerTypes = []) {
     this.rules = rules;
     const setup = GAME_CONFIG.playerSetupMap[numPlayers];
+    if (!setup) {
+      throw new RangeError("numPlayers must be at least 2");
+    }
+    const dimensions = MapGenerator.getDimensions(setup.terr);
+    this.gridWidth = dimensions.width;
+    this.gridHeight = dimensions.height;
 
     this.players = Array.from(
       { length: numPlayers },
       (_, i) =>
-        new Player(
-          i,
-          RENDER_CONFIG.colors[i],
+      new Player(
+        i,
+        getPlayerColor(i),
           playerNames[i] || `Player ${i + 1}`,
           playerTypes[i]?.isAI || false,
           playerTypes[i]?.cpuProfile || "standard",
@@ -54,7 +86,7 @@ export class GameController {
     this.selectedTerritoryId = null;
 
     // MapGeneratorの静的メソッドを使用
-    const mapData = MapGenerator.generate(setup.terr, this.random);
+    const mapData = MapGenerator.generate(setup.terr, this.random, dimensions);
     this.hexGrid = mapData.grid;
     this.territories = mapData.territories;
 
@@ -73,7 +105,12 @@ export class GameController {
     const adjacencyCache = new Map();
     for (const territory of this.territories) {
       for (const hex of territory.hexes) {
-        for (const neighbor of getValidNeighbors(hex.c, hex.r)) {
+        for (const neighbor of getValidNeighbors(
+          hex.c,
+          hex.r,
+          this.gridWidth,
+          this.gridHeight,
+        )) {
           const neighborId = this.hexGrid[neighbor.col][neighbor.row]?.territoryId;
           if (neighborId === null || neighborId === territory.id) continue;
           adjacencyCache.set(`${territory.id}-${neighborId}`, true);
@@ -421,7 +458,7 @@ export class GameController {
       return this._adjacencyCache.get(key);
     }
     return t1.hexes.some((h1) =>
-      getValidNeighbors(h1.c, h1.r).some(
+      getValidNeighbors(h1.c, h1.r, this.gridWidth, this.gridHeight).some(
         (nc) => this.hexGrid[nc.col][nc.row].territoryId === t2.id,
       ),
     );
@@ -642,6 +679,8 @@ export class GameController {
     this.players = (snapshot.players || []).map(p => Player.deserialize(p));
     this.territories = (snapshot.territories || []).map(t => Territory.deserialize(t));
     this.hexGrid = snapshot.hexGrid || [];
+    this.gridWidth = this.hexGrid.length || GAME_CONFIG.gridWidth;
+    this.gridHeight = this.hexGrid[0]?.length || GAME_CONFIG.gridHeight;
     this.currentPlayerIndex = snapshot.currentPlayerIndex ?? 0;
     this.selectedTerritoryId = snapshot.selectedTerritoryId ?? null;
     this.phase = snapshot.phase || "start";

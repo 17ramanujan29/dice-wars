@@ -70,7 +70,7 @@ describe("CPU self-play simulation", () => {
 
   it("rejects invalid simulation limits and profiles", () => {
     expect(() => runCpuGame({ seed: 1, playerCount: 1 })).toThrow(
-      "playerCount must be between 2 and 4",
+      "playerCount must be at least 2",
     );
     expect(() => runCpuGame({ seed: 1, maxActions: 0 })).toThrow(
       "maxActions must be a positive safe integer",

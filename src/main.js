@@ -282,17 +282,27 @@ function setupEventListeners() {
       }),
     );
 
-  // プレイヤー数選択
-  document.querySelectorAll(".player-btn").forEach((button) => {
-    button.addEventListener("click", (event) => {
-      const playerCount = parseInt(event.currentTarget.dataset.players, 10);
-      const cpuCount = Math.min(
-        parseInt(document.getElementById("local-cpu-count").value, 10),
-        playerCount,
-      );
-      document.getElementById("local-cpu-count").value = String(cpuCount);
+  const playerCountInput = document.getElementById("local-player-count");
+  const cpuCountInput = document.getElementById("local-cpu-count");
+  document.getElementById("start-local-game-btn").addEventListener("click", () => {
+    const playerCount = Number(playerCountInput.value);
+    const cpuCount = Number(cpuCountInput.value);
+    const errorEl = document.getElementById("local-setup-error");
+    if (!Number.isSafeInteger(playerCount) || playerCount < 2) {
+      errorEl.textContent = "プレイヤー人数は2人以上の整数で入力してください。";
+      return;
+    }
+    if (!Number.isSafeInteger(cpuCount) || cpuCount < 0 || cpuCount > playerCount) {
+      errorEl.textContent = "CPUの人数は0人以上、プレイヤー人数以下にしてください。";
+      return;
+    }
+    errorEl.textContent = "";
+    try {
       startLocalGame(playerCount, cpuCount);
-    });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errorEl.textContent = `ゲームを開始できませんでした: ${message}`;
+    }
   });
 
   // オンラインルーム作成

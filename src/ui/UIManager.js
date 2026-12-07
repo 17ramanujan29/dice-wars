@@ -420,11 +420,11 @@ export class UIManager {
     const addCpuButton = document.getElementById("add-online-cpu-btn");
     const removeCpuButton = document.getElementById("remove-online-cpu-btn");
     document.getElementById("online-player-count").innerText =
-      `${lobby.players.length} / 4人`;
-    addCpuButton.disabled = !isHost || lobby.players.length >= 4;
+      `${lobby.players.length}人`;
+    addCpuButton.disabled = !isHost;
     removeCpuButton.disabled =
       !isHost || !lobby.players.some((player) => player.isAI);
-    addCpuButton.title = lobby.players.length >= 4 ? "参加人数は4人までです" : "";
+    addCpuButton.title = "";
     document.getElementById("online-settings-btn").disabled = false;
     document.getElementById("start-online-btn").disabled =
       !isHost || lobby.players.length < 2;

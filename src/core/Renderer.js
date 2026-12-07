@@ -39,14 +39,14 @@ export class Renderer {
         let availableWidth = Math.max(this.canvas.width - padding * 2, RENDER_CONFIG.minAvailableWidth);
         let availableHeight = Math.max(this.canvas.height - padding * 2, RENDER_CONFIG.minAvailableWidth);
 
-        const widthScale = availableWidth / (GAME_CONFIG.gridWidth * 1.5 + 0.5);
-        const heightScale = availableHeight / (GAME_CONFIG.gridHeight * Math.sqrt(3) * RENDER_CONFIG.yScale);
+        const widthScale = availableWidth / (this.game.gridWidth * 1.5 + 0.5);
+        const heightScale = availableHeight / (this.game.gridHeight * Math.sqrt(3) * RENDER_CONFIG.yScale);
 
         this.hexSize = Math.max(RENDER_CONFIG.minHexSize, Math.min(widthScale, heightScale));
 
         const metrics = getHexMetrics(this.hexSize);
-        const mapWidth = GAME_CONFIG.gridWidth * metrics.horizDist + this.hexSize * 0.5;
-        const mapHeight = (GAME_CONFIG.gridHeight * metrics.vertDist + metrics.vertDist * 0.5) * RENDER_CONFIG.yScale;
+        const mapWidth = this.game.gridWidth * metrics.horizDist + this.hexSize * 0.5;
+        const mapHeight = (this.game.gridHeight * metrics.vertDist + metrics.vertDist * 0.5) * RENDER_CONFIG.yScale;
 
         this.camera.x = (this.canvas.width - mapWidth) / 2 + padding;
         this.camera.y = (this.canvas.height - mapHeight) / 2 + padding;
@@ -177,7 +177,7 @@ export class Renderer {
                     const nc = h.c + d[0];
                     const nr = h.r + d[1];
 
-                    const isBorder = (nc < 0 || nc >= GAME_CONFIG.gridWidth || nr < 0 || nr >= GAME_CONFIG.gridHeight) || 
+                    const isBorder = (nc < 0 || nc >= this.game.gridWidth || nr < 0 || nr >= this.game.gridHeight) ||
                                    (!this.game.hexGrid[nc][nr].active || this.game.hexGrid[nc][nr].territoryId !== t.id);
                     
                     if (isBorder) {

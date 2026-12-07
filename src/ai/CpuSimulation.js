@@ -93,8 +93,8 @@ export function runCpuGame({
   if (!Number.isSafeInteger(seed)) {
     throw new TypeError("seed must be a safe integer");
   }
-  if (!GAME_CONFIG.playerSetupMap[playerCount]) {
-    throw new RangeError("playerCount must be between 2 and 4");
+  if (!Number.isSafeInteger(playerCount) || !GAME_CONFIG.playerSetupMap[playerCount]) {
+    throw new RangeError("playerCount must be at least 2");
   }
   if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) {
     throw new RangeError("maxTurns must be a positive safe integer");
@@ -371,8 +371,8 @@ export function runCpuEvolution({
   if (!Number.isFinite(variation) || variation <= 0 || variation > 1) {
     throw new RangeError("variation must be greater than 0 and at most 1");
   }
-  if (!GAME_CONFIG.playerSetupMap[playerCount]) {
-    throw new RangeError("playerCount must be between 2 and 4");
+  if (!Number.isSafeInteger(playerCount) || !GAME_CONFIG.playerSetupMap[playerCount]) {
+    throw new RangeError("playerCount must be at least 2");
   }
   if (!Number.isSafeInteger(seed)) {
     throw new TypeError("seed must be a safe integer");

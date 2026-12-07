@@ -1,4 +1,4 @@
-import { UI_CONFIG, GAME_CONFIG, RENDER_CONFIG } from "../config/index.js";
+import { UI_CONFIG, RENDER_CONFIG } from "../config/index.js";
 import { pixelToHex } from "../utils/hexUtils.js";
 
 export class InputHandler {
@@ -159,9 +159,9 @@ export class InputHandler {
 
       if (
         tHex.col >= 0 &&
-        tHex.col < GAME_CONFIG.gridWidth &&
+        tHex.col < this.game.gridWidth &&
         tHex.row >= 0 &&
-        tHex.row < GAME_CONFIG.gridHeight
+        tHex.row < this.game.gridHeight
       ) {
         const eHex = this.game.hexGrid[tHex.col][tHex.row];
         if (eHex && eHex.active) {

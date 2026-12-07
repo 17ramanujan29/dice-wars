@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GameController } from './GameController.js';
+import { GAME_CONFIG } from '../config/index.js';
 import { getValidNeighbors } from '../utils/hexUtils.js';
 import {
   getStandardCpuPlayerPowers,
@@ -15,6 +16,42 @@ function createSeededRandom(seed) {
 }
 
 describe('GameController initial dice assignment', () => {
+  it('scales setup and latter-player bonuses for games with more than four players', () => {
+    expect(GAME_CONFIG.playerSetupMap[5]).toEqual({ terr: 45, dice: 30 });
+    expect(GAME_CONFIG.playerSetupMap[6]).toEqual({ terr: 54, dice: 30 });
+    expect(GAME_CONFIG.bonusMap[2]).toEqual([0, 4]);
+    expect(GAME_CONFIG.bonusMap[3]).toEqual([0, 3, 6]);
+    expect(GAME_CONFIG.bonusMap[4]).toEqual([0, 2, 4, 6]);
+    expect(GAME_CONFIG.bonusMap[5]).toEqual([0, 1, 2, 3, 4]);
+    expect(GAME_CONFIG.bonusMap[6]).toEqual([0, 1, 2, 3, 4, 5]);
+
+    const game = new GameController({ random: createSeededRandom(5) });
+    game.startGame(5, { latterBonusDice: true });
+
+    expect(game.territories).toHaveLength(45);
+    expect(game.gridWidth).toBeGreaterThan(GAME_CONFIG.gridWidth);
+    expect(game.gridHeight).toBeGreaterThan(GAME_CONFIG.gridHeight);
+    expect(
+      game.players.map((player) => game.getOwnedTerritories(player.id).length),
+    ).toEqual([9, 9, 9, 9, 9]);
+    expect(game.players.every((player) => /^#[0-9a-f]{6}$/i.test(player.color)))
+      .toBe(true);
+    expect(
+      game.territories.reduce((total, territory) => total + territory.dice, 0),
+    ).toBe(160);
+
+    const restoredGame = new GameController();
+    restoredGame.applySnapshot(game.createSnapshot());
+    expect(restoredGame.gridWidth).toBe(game.gridWidth);
+    expect(restoredGame.gridHeight).toBe(game.gridHeight);
+
+    const sevenPlayerGame = new GameController({ random: createSeededRandom(7) });
+    sevenPlayerGame.startGame(7, {});
+    expect(sevenPlayerGame.players).toHaveLength(7);
+    expect(new Set(sevenPlayerGame.players.map((player) => player.color)).size)
+      .toBe(7);
+  });
+
   it('keeps each territory between 2 and 5 even after latter bonuses are applied', () => {
     const game = new GameController();
 

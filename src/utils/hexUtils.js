@@ -91,12 +91,17 @@ function hexRound(q, r, s) {
  * @param {number} row - 行
  * @returns {{ col: number, row: number }[]}
  */
-export function getValidNeighbors(col, row) {
+export function getValidNeighbors(
+    col,
+    row,
+    width = GAME_CONFIG.gridWidth,
+    height = GAME_CONFIG.gridHeight,
+) {
     const neighbors = [];
     const dirs = HEX_DIRS[col & 1];
     for (let d of dirs) {
         const nc = col + d[0], nr = row + d[1];
-        if (nc >= 0 && nc < GAME_CONFIG.gridWidth && nr >= 0 && nr < GAME_CONFIG.gridHeight) {
+        if (nc >= 0 && nc < width && nr >= 0 && nr < height) {
             neighbors.push({ col: nc, row: nr });
         }
     }
