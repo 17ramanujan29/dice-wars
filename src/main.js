@@ -1,5 +1,6 @@
 import { UI_CONFIG, CONFIG } from "./config/index.js";
 import { GameController } from "./core/GameController.js";
+import { MapGenerator } from "./core/MapGenerator.js";
 import { OnlineGameSession } from "./core/OnlineGameSession.js";
 import { Renderer } from "./core/Renderer.js";
 import { UIManager } from "./ui/UIManager.js";
@@ -284,12 +285,57 @@ function setupEventListeners() {
 
   const playerCountInput = document.getElementById("local-player-count");
   const cpuCountInput = document.getElementById("local-cpu-count");
+  const maxPlayerCount = MapGenerator.getMaxPlayerCount();
+  playerCountInput.max = String(maxPlayerCount);
+
+  const clampIntegerInput = (input, min, max) => {
+    const value = Number(input.value);
+    const normalized = Number.isSafeInteger(value)
+      ? Math.min(max, Math.max(min, value))
+      : min;
+    input.value = String(normalized);
+    return normalized;
+  };
+  const syncCpuCountLimit = (normalizePlayerCount = false) => {
+    if (normalizePlayerCount) {
+      clampIntegerInput(playerCountInput, 2, maxPlayerCount);
+    }
+    const parsedPlayerCount = Number(playerCountInput.value);
+    const playerCount = Number.isSafeInteger(parsedPlayerCount)
+      ? Math.min(maxPlayerCount, Math.max(2, parsedPlayerCount))
+      : 2;
+    cpuCountInput.max = String(playerCount);
+    if (Number(cpuCountInput.value) > playerCount) {
+      cpuCountInput.value = String(playerCount);
+    }
+  };
+  playerCountInput.addEventListener("input", () => syncCpuCountLimit());
+  playerCountInput.addEventListener("change", () => syncCpuCountLimit(true));
+  cpuCountInput.addEventListener("input", () => {
+    const playerCount = Math.min(
+      maxPlayerCount,
+      Math.max(2, Number(playerCountInput.value) || 2),
+    );
+    if (cpuCountInput.value !== "") {
+      clampIntegerInput(cpuCountInput, 0, playerCount);
+    }
+  });
+  cpuCountInput.addEventListener("change", () => {
+    const playerCount = clampIntegerInput(playerCountInput, 2, maxPlayerCount);
+    clampIntegerInput(cpuCountInput, 0, playerCount);
+  });
+
   document.getElementById("start-local-game-btn").addEventListener("click", () => {
     const playerCount = Number(playerCountInput.value);
     const cpuCount = Number(cpuCountInput.value);
     const errorEl = document.getElementById("local-setup-error");
-    if (!Number.isSafeInteger(playerCount) || playerCount < 2) {
-      errorEl.textContent = "プレイヤー人数は2人以上の整数で入力してください。";
+    if (
+      !Number.isSafeInteger(playerCount) ||
+      playerCount < 2 ||
+      playerCount > maxPlayerCount
+    ) {
+      errorEl.textContent =
+        `プレイヤー人数は2〜${maxPlayerCount}人の整数で入力してください。`;
       return;
     }
     if (!Number.isSafeInteger(cpuCount) || cpuCount < 0 || cpuCount > playerCount) {

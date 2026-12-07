@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { GameController } from "../../src/core/GameController.js";
 import { MapGenerator } from "../../src/core/MapGenerator.js";
 import { chooseStandardCpuAction } from "../../src/ai/StandardCpu.js";
-import { UI_CONFIG } from "../../src/config/index.js";
+import { GAME_CONFIG, UI_CONFIG } from "../../src/config/index.js";
 import type { Player } from "../../src/models/Player.js";
 import type { Territory } from "../../src/models/Territory.js";
 
@@ -117,7 +117,9 @@ function normalizePlayerName(value: unknown): string {
 
 function validatePlayerCapacity(playerCount: number): void {
   try {
-    MapGenerator.getDimensions(playerCount * 9);
+    MapGenerator.getDimensions(
+      playerCount * GAME_CONFIG.initialTerritoriesPerPlayer,
+    );
   } catch (error) {
     if (error instanceof RangeError) {
       throw new HttpError("マップ容量を超える参加人数です。", 409);
