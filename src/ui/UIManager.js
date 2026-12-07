@@ -353,6 +353,7 @@ export class UIManager {
   showOnlineLobby(lobby) {
     this.hideStartPanels();
     this.onlineLobbyEl.classList.remove("hidden");
+    this.showRoomCodeCopyStatus("");
 
     // ホストから受信したルール設定を保存
     if (lobby.rules) {
@@ -457,6 +458,13 @@ export class UIManager {
 
   clearOnlineError() {
     document.getElementById("online-error").innerText = "";
+  }
+
+  showRoomCodeCopyStatus(message, isError = false) {
+    const status = document.getElementById("room-code-copy-status");
+    status.textContent = message;
+    status.classList.toggle("text-red-300", isError);
+    status.classList.toggle("text-green-300", !isError);
   }
 
   showSpectatorRooms(rooms) {

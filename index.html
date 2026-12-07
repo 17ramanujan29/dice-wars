@@ -215,12 +215,25 @@
             オンラインロビー
           </h2>
           <p id="connection-status" class="text-gray-300 mb-2">接続中...</p>
-          <p class="text-gray-300">
-            ルームコード:
+          <div class="flex items-center justify-center gap-3 text-gray-300">
+            <span>ルームコード:</span>
             <strong id="room-code" class="text-yellow-300 tracking-widest"
               >---</strong
             >
-          </p>
+            <button
+              id="copy-room-code-btn"
+              type="button"
+              class="bg-gray-700 hover:bg-gray-600 text-white font-bold py-1 px-3 rounded border border-gray-500"
+            >
+              コピー
+            </button>
+          </div>
+          <p
+            id="room-code-copy-status"
+            class="text-sm min-h-5"
+            role="status"
+            aria-live="polite"
+          ></p>
           <div class="mt-5 text-left">
             <div class="flex items-center justify-between text-gray-300 mb-2">
               <span>現在の参加人数</span>

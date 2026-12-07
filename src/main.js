@@ -333,6 +333,33 @@ function setupEventListeners() {
     event.target.value = event.target.value.replace(/[^0-9]/g, "").slice(0, 6);
   });
 
+  document
+    .getElementById("copy-room-code-btn")
+    .addEventListener("click", async () => {
+      const roomCode = document.getElementById("room-code").innerText.trim();
+      if (!/^[0-9]{6}$/.test(roomCode)) {
+        ui.showRoomCodeCopyStatus("コピーできるルームコードがありません。", true);
+        return;
+      }
+      if (!navigator.clipboard?.writeText) {
+        ui.showRoomCodeCopyStatus(
+          "このブラウザーではクリップボードを利用できません。",
+          true,
+        );
+        return;
+      }
+
+      try {
+        await navigator.clipboard.writeText(roomCode);
+        ui.showRoomCodeCopyStatus("ルームコードをコピーしました。");
+      } catch {
+        ui.showRoomCodeCopyStatus(
+          "コピーに失敗しました。ブラウザーのクリップボード権限を確認してください。",
+          true,
+        );
+      }
+    });
+
   // オンラインルーム参加
   document
     .getElementById("connect-room-btn")
