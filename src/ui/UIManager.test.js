@@ -1,6 +1,10 @@
 /** @vitest-environment jsdom */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UIManager } from "./UIManager.js";
+import {
+  getStandardCpuPlayerPowers,
+  getStandardCpuTurnAwarePowers,
+} from "../ai/StandardCpu.js";
 
 describe("UIManager game result screen", () => {
   beforeEach(() => {
@@ -119,6 +123,48 @@ describe("UIManager safe text rendering", () => {
     ui.updateGameState(state, vi.fn(), false, true);
 
     expect(document.querySelector("#player-stats").textContent).toContain("盤面評価:");
+  });
+
+  it("displays turn-aware board evaluation instead of static evaluation in spectator mode", () => {
+    const ui = new UIManager();
+    const stateTerritories = [
+      { id: 0, owner: 0, dice: 8, hexes: [{ c: 0, r: 0 }] },
+      { id: 1, owner: 1, dice: 1, hexes: [{ c: 1, r: 0 }] },
+    ];
+    const state = {
+      phase: "playing",
+      currentPlayerIndex: 0,
+      turnOrder: [0, 1],
+      players: [
+        { id: 0, name: "Player 1", color: "red" },
+        { id: 1, name: "Player 2", color: "blue" },
+      ],
+      territories: stateTerritories,
+      rules: {},
+      getOwnedTerritories: (playerId) =>
+        stateTerritories.filter((territory) => territory.owner === playerId),
+      getMaxConnected: (playerId) =>
+        stateTerritories.filter((territory) => territory.owner === playerId).length,
+      areAdjacent: (first, second) => first.id !== second.id,
+      getReinforcementCount: () => 0,
+      getReinforcementMaxDice: () => 8,
+      enforceEightDiceAdjacentLimit: () => {},
+      distributeReinforcements: () => {},
+    };
+
+    const expectedTurnAware = getStandardCpuTurnAwarePowers(state, 0);
+    const staticPowers = getStandardCpuPlayerPowers(state);
+    expect(expectedTurnAware[0]).not.toBeCloseTo(staticPowers[0], 1);
+
+    ui.updateGameState(state, vi.fn(), false, true);
+
+    const evaluationTexts = [
+      ...document.querySelectorAll("#player-stats span.text-yellow-300"),
+    ].map((el) => el.textContent);
+    expect(evaluationTexts).toEqual([
+      `盤面評価: ${expectedTurnAware[0].toFixed(1)} pt`,
+      `盤面評価: ${expectedTurnAware[1].toFixed(1)} pt`,
+    ]);
   });
 
   it("shows player stats in turn order", () => {

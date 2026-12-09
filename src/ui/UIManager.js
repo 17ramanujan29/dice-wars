@@ -1,5 +1,5 @@
 import { CONFIG } from "../config/index.js";
-import { getStandardCpuPlayerPowers } from "../ai/StandardCpu.js";
+import { getStandardCpuTurnAwarePowers } from "../ai/StandardCpu.js";
 
 export class UIManager {
   constructor() {
@@ -26,6 +26,8 @@ export class UIManager {
     this.turnChangeNameEl = document.getElementById("turn-change-name");
     this.turnChangeTimer = null;
     this.lastTurnPlayerId = null;
+    this.cachedCpuEvaluationKey = null;
+    this.cachedCpuEvaluation = null;
     this.modeSelectionEl = document.getElementById("mode-selection");
     this.localSetupEl = document.getElementById("local-setup");
     this.onlineSetupEl = document.getElementById("online-setup");
@@ -256,7 +258,7 @@ export class UIManager {
 
     this.playerStatsEl.replaceChildren();
     const cpuEvaluation = showCpuEvaluation
-      ? getStandardCpuPlayerPowers(state)
+      ? this.getSpectatorCpuEvaluation(state)
       : null;
     const orderedPlayers = Array.isArray(state.turnOrder)
       ? state.turnOrder
@@ -315,6 +317,42 @@ export class UIManager {
       }
       this.playerStatsEl.appendChild(div);
     });
+  }
+
+  getSpectatorCpuEvaluation(state) {
+    const turnOrderKey = Array.isArray(state.turnOrder)
+      ? state.turnOrder.join(",")
+      : "";
+    const rulesKey = state.rules
+      ? [
+          Boolean(state.rules.greatPower),
+          state.rules.greatPowerThreshold ?? "",
+          Boolean(state.rules.smallCountryBonus),
+          state.rules.smallCountryThreshold ?? "",
+          Boolean(state.rules.eightDiceAdjacentLimit),
+          Boolean(state.rules.eightDiceCountLimit),
+          state.rules.eightDiceCountLimitValue ?? "",
+        ].join(",")
+      : "";
+    const territoriesKey = Array.isArray(state.territories)
+      ? state.territories
+          .map((territory) => `${territory.id}:${territory.owner}:${territory.dice}`)
+          .join(",")
+      : "";
+    const evaluationKey = `${state.currentPlayerIndex}|${turnOrderKey}|${rulesKey}|${territoriesKey}`;
+    if (
+      this.cachedCpuEvaluationKey === evaluationKey &&
+      this.cachedCpuEvaluation
+    ) {
+      return this.cachedCpuEvaluation;
+    }
+    const evaluation = getStandardCpuTurnAwarePowers(
+      state,
+      state.currentPlayerIndex,
+    );
+    this.cachedCpuEvaluationKey = evaluationKey;
+    this.cachedCpuEvaluation = evaluation;
+    return evaluation;
   }
 
   showGameResult(state, onReturnToTitle) {
@@ -442,6 +480,8 @@ export class UIManager {
 
   showInGameUI({ spectator = false } = {}) {
     this.lastTurnPlayerId = null;
+    this.cachedCpuEvaluationKey = null;
+    this.cachedCpuEvaluation = null;
     this.startScreenEl.style.display = "none";
     this.gameResultScreenEl.classList.add("hidden");
     this.settingsModalEl.classList.add("hidden");
@@ -452,6 +492,8 @@ export class UIManager {
   }
 
   resetToStartScreen() {
+    this.cachedCpuEvaluationKey = null;
+    this.cachedCpuEvaluation = null;
     this.cancelBattleTimers();
     this.hideSelfPlayer();
     if (this.gameStartTimer !== null) {

@@ -11,6 +11,8 @@ const MAX_FULLY_EVALUATED_ATTACKS = 1;
 const MAX_BALANCE_ACTIONS_PER_TURN = 2;
 const combatProbabilityCache = new Map();
 const reinforcementCache = new WeakMap();
+const focalReinforcementCache = new Map();
+const MAX_FOCAL_REINFORCEMENT_CACHE_SIZE = 10000;
 
 function getRollDistribution(diceCount) {
   let distribution = [1];
@@ -70,52 +72,86 @@ function addToHistogram(histogram, diceCount, delta) {
 }
 
 function reinforceFocalTerritory(initialDice, otherDice, reinforcementCount, maxDice) {
-  const histogram = Array(maxDice + 1).fill(0);
-  for (const dice of otherDice) histogram[dice]++;
+  if (reinforcementCount <= 0 || initialDice >= maxDice) {
+    const exact = Array(maxDice + 1).fill(0);
+    if (initialDice >= 0 && initialDice < exact.length) exact[initialDice] = 1;
+    return exact;
+  }
 
-  let states = new Map([[`${initialDice}|${histogram.join(",")}`, 1]]);
+  const histogram = Array(maxDice).fill(0);
+  for (const dice of otherDice) {
+    if (dice < maxDice) histogram[dice]++;
+  }
+  const initialHistogramKey = histogram.join(",");
+  const memoKey = `${initialDice}|${initialHistogramKey}|${reinforcementCount}|${maxDice}`;
+  const memoized = focalReinforcementCache.get(memoKey);
+  if (memoized) return memoized;
+
+  let states = new Map([
+    [
+      `${initialDice}|${initialHistogramKey}`,
+      { focalDice: initialDice, histogram, keyTail: initialHistogramKey, probability: 1 },
+    ],
+  ]);
   for (let step = 0; step < reinforcementCount; step++) {
     const nextStates = new Map();
-    const addState = (focalDice, nextHistogram, probability) => {
-      const key = `${focalDice}|${nextHistogram.join(",")}`;
-      nextStates.set(key, (nextStates.get(key) || 0) + probability);
+    const addState = (focalDice, nextHistogram, keyTail, probability) => {
+      const key = `${focalDice}|${keyTail}`;
+      const existing = nextStates.get(key);
+      if (existing) {
+        existing.probability += probability;
+      } else {
+        nextStates.set(key, {
+          focalDice,
+          histogram: nextHistogram,
+          keyTail,
+          probability,
+        });
+      }
     };
 
-    for (const [key, stateProbability] of states) {
-      const separator = key.indexOf("|");
-      const focalDice = Number(key.slice(0, separator));
-      const currentHistogram = key
-        .slice(separator + 1)
-        .split(",")
-        .map(Number);
+    for (const {
+      focalDice,
+      histogram: currentHistogram,
+      keyTail,
+      probability: stateProbability,
+    } of states.values()) {
       let eligible = focalDice < maxDice ? 1 : 0;
       for (let dice = 1; dice < maxDice; dice++) {
         eligible += currentHistogram[dice];
       }
 
       if (eligible === 0) {
-        addState(focalDice, currentHistogram, stateProbability);
+        addState(focalDice, currentHistogram, keyTail, stateProbability);
         continue;
       }
       if (focalDice < maxDice) {
-        addState(focalDice + 1, currentHistogram, stateProbability / eligible);
+        addState(focalDice + 1, currentHistogram, keyTail, stateProbability / eligible);
       }
       for (let dice = 1; dice < maxDice; dice++) {
         const count = currentHistogram[dice];
         if (!count) continue;
         const changed = addToHistogram(currentHistogram, dice, -1);
-        changed[dice + 1]++;
-        addState(focalDice, changed, stateProbability * count / eligible);
+        if (dice + 1 < maxDice) changed[dice + 1]++;
+        addState(
+          focalDice,
+          changed,
+          changed.join(","),
+          (stateProbability * count) / eligible,
+        );
       }
     }
     states = nextStates;
   }
 
   const finalDistribution = Array(maxDice + 1).fill(0);
-  for (const [key, probability] of states) {
-    const focalDice = Number(key.slice(0, key.indexOf("|")));
+  for (const { focalDice, probability } of states.values()) {
     finalDistribution[focalDice] += probability;
   }
+  if (focalReinforcementCache.size >= MAX_FOCAL_REINFORCEMENT_CACHE_SIZE) {
+    focalReinforcementCache.clear();
+  }
+  focalReinforcementCache.set(memoKey, finalDistribution);
   return finalDistribution;
 }
 
@@ -577,6 +613,32 @@ export function getStandardCpuPlayerPowers(
 
 const INITIAL_BALANCE_ROLLOUTS = 2;
 
+function getTurnSequence(game, startingPlayerId) {
+  const playerCount = game.players.length;
+  if (Array.isArray(game.turnOrder) && game.turnOrder.length >= playerCount) {
+    const startIndex = game.turnOrder.indexOf(startingPlayerId);
+    if (startIndex >= 0) {
+      const seen = new Set();
+      const sequence = [];
+      for (let offset = 0; offset < game.turnOrder.length; offset++) {
+        const playerId =
+          game.turnOrder[(startIndex + offset) % game.turnOrder.length];
+        if (!seen.has(playerId)) {
+          seen.add(playerId);
+          sequence.push(playerId);
+        }
+      }
+      if (sequence.length === playerCount) {
+        return sequence;
+      }
+    }
+  }
+  return Array.from(
+    { length: playerCount },
+    (_, offset) => (startingPlayerId + offset) % playerCount,
+  );
+}
+
 export function getStandardCpuTurnAwarePowers(
   game,
   startingPlayerId = game.currentPlayerIndex,
@@ -584,19 +646,20 @@ export function getStandardCpuTurnAwarePowers(
 ) {
   const playerCount = game.players.length;
   const totalPowers = Array(playerCount).fill(0);
+  const turnSequence = getTurnSequence(game, startingPlayerId);
 
   for (let rollout = 0; rollout < INITIAL_BALANCE_ROLLOUTS; rollout++) {
     let board = makeBoard(game, new Map());
     let gameOver = false;
 
-    for (let offset = 0; offset < playerCount; offset++) {
+    for (let offset = 0; offset < turnSequence.length; offset++) {
       let randomState =
         ((rollout + 1) * 104729 + (offset + 1) * 13007) % 2147483647;
       const random = () => {
         randomState = (randomState * 48271) % 2147483647;
         return randomState / 2147483647;
       };
-      const playerId = (startingPlayerId + offset) % playerCount;
+      const playerId = turnSequence[offset];
       if (getOwned(board.territories, playerId).length === 0) continue;
 
       let turnEnded = false;
@@ -637,8 +700,10 @@ export function getStandardCpuTurnAwarePowers(
       }
       if (turnEnded) {
         const reinforcedBoard = makeBoard(board, new Map());
-        reinforcedBoard.random = random;
-        reinforcedBoard.distributeReinforcements(playerId);
+        if (typeof reinforcedBoard.distributeReinforcements === "function") {
+          reinforcedBoard.random = random;
+          reinforcedBoard.distributeReinforcements(playerId);
+        }
         board = reinforcedBoard;
       }
     }
@@ -712,7 +777,9 @@ export function applyBattleOutcome(game, sourceId, targetId, outcome) {
         }
       });
     }
-    board.enforceEightDiceAdjacentLimit(source.owner);
+    if (typeof board.enforceEightDiceAdjacentLimit === "function") {
+      board.enforceEightDiceAdjacentLimit(source.owner);
+    }
   }
   return board;
 }

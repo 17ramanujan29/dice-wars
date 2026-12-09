@@ -158,10 +158,6 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
             token,
           )
         : await room.joinAsSpectator(token);
-    if (result.started || segments[3] === "join") {
-      const directory = env.ROOM_DIRECTORY.getByName(DIRECTORY_ID);
-      await directory.updateRoom(roomId, result);
-    }
     return jsonResponse({ ...result, token }, 201);
   }
 
@@ -593,24 +589,22 @@ export class GameRoom extends DurableObject<Env> {
     }
     delete state.actors[actorKey];
 
-    if (state.started) {
-      const remainingPlayers = Object.values(state.actors).filter(
-        (currentActor) => currentActor.role === "player",
-      );
-      if (remainingPlayers.length === 0) {
-        state.finished = true;
-        if (this.game) this.game.phase = "gameover";
-        await this.saveState();
-        await this.directory.removeRoom(state.roomId);
-        await this.ctx.storage.deleteAll();
-        for (const currentSocket of this.ctx.getWebSockets()) {
-          currentSocket.serializeAttachment({ authenticated: false });
-          currentSocket.close(1000, "対戦に参加しているプレイヤーが退出したためルームを終了しました。");
-        }
-        this.roomState = null;
-        this.game = null;
-        return;
+    const remainingPlayers = Object.values(state.actors).filter(
+      (currentActor) => currentActor.role === "player",
+    );
+    if (remainingPlayers.length === 0) {
+      state.finished = true;
+      if (this.game) this.game.phase = "gameover";
+      await this.saveState();
+      await this.directory.removeRoom(state.roomId);
+      await this.ctx.storage.deleteAll();
+      for (const currentSocket of this.ctx.getWebSockets()) {
+        currentSocket.serializeAttachment({ authenticated: false });
+        currentSocket.close(1000, "対戦に参加しているプレイヤーが退出したためルームを終了しました。");
       }
+      this.roomState = null;
+      this.game = null;
+      return;
     }
 
     if (actor.role === "player" && !state.started) {

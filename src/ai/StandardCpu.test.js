@@ -146,6 +146,45 @@ describe("standard CPU player power evaluation", () => {
 
     expect(firstStarts).not.toEqual(secondStarts);
   });
+
+  it("follows game.turnOrder instead of sequential player IDs in turn-aware evaluation", () => {
+    const createThreePlayerGame = (turnOrder) => ({
+      players: [{ id: 0 }, { id: 1 }, { id: 2 }],
+      turnOrder,
+      territories: [
+        { id: 0, owner: 0, dice: 2 },
+        { id: 1, owner: 1, dice: 6 },
+        { id: 2, owner: 2, dice: 5 },
+      ],
+      currentPlayerIndex: 0,
+      phase: "playing",
+      rules: {},
+      areAdjacent: (first, second) =>
+        (first.id === 1 && second.id === 2) ||
+        (first.id === 2 && second.id === 1),
+      getOwnedTerritories(playerId) {
+        return this.territories.filter((territory) => territory.owner === playerId);
+      },
+      getMaxConnected(playerId) {
+        return this.getOwnedTerritories(playerId).length;
+      },
+      getReinforcementCount: () => 0,
+      getReinforcementMaxDice: () => 8,
+      enforceEightDiceAdjacentLimit: () => {},
+      distributeReinforcements: () => {},
+    });
+
+    const sequentialOrder = getStandardCpuTurnAwarePowers(
+      createThreePlayerGame([0, 1, 2]),
+      0,
+    );
+    const reversedFollowUpOrder = getStandardCpuTurnAwarePowers(
+      createThreePlayerGame([0, 2, 1]),
+      0,
+    );
+
+    expect(sequentialOrder).not.toEqual(reversedFollowUpOrder);
+  });
 });
 
 describe("standard CPU action selection", () => {

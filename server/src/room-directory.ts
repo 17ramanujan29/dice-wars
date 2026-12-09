@@ -35,7 +35,7 @@ export class RoomDirectory extends DurableObject<DirectoryEnv> {
     const activeRooms: Array<{ roomId: string; players: DirectoryPlayer[]; playerCount: number }> = [];
 
     for (const entry of entries.values()) {
-      if (!entry.started || entry.finished || entry.phase === "gameover") {
+      if (entry.finished || entry.phase === "gameover") {
         await this.removeRoom(entry.roomId);
         continue;
       }
@@ -43,16 +43,27 @@ export class RoomDirectory extends DurableObject<DirectoryEnv> {
         await this.removeRoom(entry.roomId);
         continue;
       }
+      if (!entry.started) {
+        continue;
+      }
 
       try {
         const gameRoom = this.directoryEnv.GAME_ROOMS.getByName(entry.roomId);
         const status = await gameRoom.getStatus();
-        if (!status?.started || status.finished || status.phase === "gameover" || status.activeHumanCount === 0) {
+        if (
+          !status ||
+          status.finished ||
+          status.phase === "gameover" ||
+          (status.started && status.activeHumanCount === 0)
+        ) {
           await this.removeRoom(entry.roomId);
           continue;
         }
+        if (!status.started) {
+          continue;
+        }
       } catch (error) {
-        await this.removeRoom(entry.roomId);
+        console.error("Failed to check room status", entry.roomId, error);
         continue;
       }
 
@@ -90,7 +101,12 @@ export class RoomDirectory extends DurableObject<DirectoryEnv> {
     },
   ): Promise<void> {
     const key = `room:${roomId}`;
-    if (!(await this.rooms.get(key))) return;
+    if (room.finished || room.phase === "gameover") {
+      await this.removeRoom(roomId);
+      return;
+    }
+    const existing = await this.rooms.get(key);
+    if (!existing && !room.started) return;
     await this.rooms.put(key, {
       roomId,
       players: room.players.map(({ id, name }) => ({ id, name })),

@@ -9,8 +9,10 @@ import {
 } from "../ai/StandardCpu.js";
 import { BattleService } from "./BattleService.js";
 
-const INITIAL_TERRITORY_SWAP_CANDIDATES = 48;
-const MAX_INITIAL_TERRITORY_SWAP_PASSES = 2;
+const INITIAL_TERRITORY_SWAP_CANDIDATES = 64;
+const MAX_INITIAL_TERRITORY_SWAP_PASSES = 6;
+const MAX_BALANCE_CANDIDATES_PER_TRANSFER = 3;
+const BALANCE_VARIANCE_STOP_THRESHOLD = 0.2;
 
 function getPlayerColor(playerIndex) {
   if (RENDER_CONFIG.colors[playerIndex]) {
@@ -240,6 +242,29 @@ export class GameController {
     }
   }
 
+  _selectDiverseBalanceCandidates(candidates, limit) {
+    const selected = [];
+    const usedDonors = new Set();
+    const usedReceivers = new Set();
+
+    for (const candidate of candidates) {
+      if (selected.length >= limit) break;
+      const donorId = candidate.donor.territory.id;
+      const receiverId = candidate.receiver.territory.id;
+      if (usedDonors.has(donorId) || usedReceivers.has(receiverId)) continue;
+      selected.push(candidate);
+      usedDonors.add(donorId);
+      usedReceivers.add(receiverId);
+    }
+
+    for (const candidate of candidates) {
+      if (selected.length >= limit) break;
+      if (!selected.includes(candidate)) selected.push(candidate);
+    }
+
+    return selected;
+  }
+
   applyCpuBalancedInitialBonus() {
     if (!this.rules.cpuBalancedInitialBonus) return;
 
@@ -253,14 +278,18 @@ export class GameController {
         total + territory.dice - GAME_CONFIG.initialMinDicePerTerritory,
       0,
     );
-    const maxTransfers = Math.min(totalMovableDice, this.players.length);
+    const maxTransfers = Math.min(totalMovableDice, this.players.length * 3);
 
     for (let transfer = 0; transfer < maxTransfers; transfer++) {
+      if (variance <= BALANCE_VARIANCE_STOP_THRESHOLD) break;
+      const averagePower =
+        powers.reduce((total, power) => total + power, 0) / powers.length;
       const baselinePowers = getStandardCpuPlayerPowers(this);
       const donorOptions = this.territories
         .filter(
           (territory) =>
-            territory.dice > GAME_CONFIG.initialMinDicePerTerritory,
+            territory.dice > GAME_CONFIG.initialMinDicePerTerritory &&
+            powers[territory.owner] >= averagePower - 1e-6,
         )
         .map((territory) => {
           territory.dice--;
@@ -276,7 +305,8 @@ export class GameController {
       const receiverOptions = this.territories
         .filter(
           (territory) =>
-            territory.dice < GAME_CONFIG.initialMaxDicePerTerritory,
+            territory.dice < GAME_CONFIG.initialMaxDicePerTerritory &&
+            powers[territory.owner] <= averagePower + 1e-6,
         )
         .map((territory) => {
           territory.dice++;
@@ -294,6 +324,9 @@ export class GameController {
       for (const donor of donorOptions) {
         for (const receiver of receiverOptions) {
           if (donor.territory.owner === receiver.territory.owner) continue;
+          if (powers[donor.territory.owner] <= powers[receiver.territory.owner]) {
+            continue;
+          }
           const estimatedPowers = powers.map(
             (power, id) => power + donor.changes[id] + receiver.changes[id],
           );
@@ -308,9 +341,13 @@ export class GameController {
         (first, second) =>
           first.estimatedVariance - second.estimatedVariance,
       );
-      const promisingCandidates = candidates
-        .filter(({ estimatedVariance }) => estimatedVariance < variance)
-        .slice(0, 2);
+      const improvingCandidates = candidates.filter(
+        ({ estimatedVariance }) => estimatedVariance < variance - 1e-9,
+      );
+      const promisingCandidates = this._selectDiverseBalanceCandidates(
+        improvingCandidates,
+        MAX_BALANCE_CANDIDATES_PER_TRANSFER,
+      );
       if (promisingCandidates.length === 0) break;
 
       let bestTransfer = null;
@@ -341,6 +378,29 @@ export class GameController {
       powers = bestPowers;
       variance = bestVariance;
     }
+  }
+
+  _selectDiverseBalanceCandidates(candidates, limit) {
+    const selected = [];
+    const usedDonors = new Set();
+    const usedReceivers = new Set();
+
+    for (const candidate of candidates) {
+      if (selected.length >= limit) break;
+      const donorId = candidate.donor.territory.id;
+      const receiverId = candidate.receiver.territory.id;
+      if (usedDonors.has(donorId) || usedReceivers.has(receiverId)) continue;
+      selected.push(candidate);
+      usedDonors.add(donorId);
+      usedReceivers.add(receiverId);
+    }
+
+    for (const candidate of candidates) {
+      if (selected.length >= limit) break;
+      if (!selected.includes(candidate)) selected.push(candidate);
+    }
+
+    return selected;
   }
 
   getPlayerPowerVariance(powers) {

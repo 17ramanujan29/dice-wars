@@ -189,6 +189,24 @@ describe('GameController initial dice assignment', () => {
     expect(game.getOwnedTerritories(1)).toHaveLength(4);
     expect(game.territories.every((territory) => territory.dice === 2)).toBe(true);
   });
+
+  it('balances 3-player turn-aware powers using the configured turnOrder', () => {
+    const game = new GameController({ random: createSeededRandom(3) });
+    game.startGame(
+      3,
+      { cpuBalancedInitialBonus: true },
+      ['P1', 'P2', 'P3'],
+      [],
+      [1, 2, 0],
+    );
+
+    const turnAwarePowers = getStandardCpuTurnAwarePowers(
+      game,
+      game.currentPlayerIndex,
+    );
+    const spread = Math.max(...turnAwarePowers) - Math.min(...turnAwarePowers);
+    expect(spread).toBeLessThan(2.5);
+  });
 });
 
 describe('GameController turn order', () => {
