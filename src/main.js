@@ -573,5 +573,21 @@ setupEventListeners();
 setupRuleSync();
 setupTerritoryClickHandler();
 
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    if (currentMode === "online" || currentMode === "spectator") {
+      onlineSession.suspendBattleEffects();
+    }
+    return;
+  }
+
+  if (game.phase === "start") return;
+  ui.cancelBattleTimers();
+  renderer.render();
+  if (currentMode === "online" || currentMode === "spectator") {
+    onlineSession.requestStateSync();
+  }
+});
+
 // 初期表示
 ui.showStartMode();

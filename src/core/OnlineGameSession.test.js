@@ -73,6 +73,32 @@ describe("OnlineGameSession game start", () => {
   });
 });
 
+describe("OnlineGameSession state refresh", () => {
+  it("requests a current snapshot and skips battle effects until it arrives", () => {
+    const game = { applySnapshot: vi.fn() };
+    const session = new OnlineGameSession(game);
+    session.ended = false;
+    session.gameStarted = true;
+    session.role = "spectator";
+    const send = vi.fn();
+    const onBattleStart = vi.fn();
+    session.socket = { readyState: WebSocket.OPEN, send };
+    session.onBattleStart = onBattleStart;
+
+    expect(session.requestStateSync()).toBe(true);
+    expect(send).toHaveBeenCalledWith(JSON.stringify({ type: "sync-state" }));
+    session.handleMessage({ type: "battle-start" });
+    expect(onBattleStart).not.toHaveBeenCalled();
+
+    const snapshot = { phase: "playing", players: [] };
+    session.handleMessage({ type: "state-refresh", snapshot });
+    expect(game.applySnapshot).toHaveBeenCalledWith(snapshot);
+
+    session.handleMessage({ type: "battle-start" });
+    expect(onBattleStart).toHaveBeenCalledOnce();
+  });
+});
+
 describe("OnlineGameSession CPU lobby requests", () => {
   let session;
 

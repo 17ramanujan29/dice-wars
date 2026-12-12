@@ -23,6 +23,8 @@ export class OnlineGameSession {
     this.ended = true;
     this.pendingEndGame = false;
     this.pendingCpuChange = null;
+    this.pendingStateSync = false;
+    this.suppressBattleEffects = false;
     this.socket = null;
     this.reconnectAttempts = 0;
     this.reconnectTimer = null;
@@ -214,6 +216,8 @@ export class OnlineGameSession {
       this.players = message.players || [];
       this.rules = message.rules || {};
       if (message.gameStarted && message.snapshot) {
+        this.pendingStateSync = false;
+        this.suppressBattleEffects = false;
         this.beginGame(message.snapshot, false);
       } else {
         this.onLobbyChange?.({
@@ -247,14 +251,25 @@ export class OnlineGameSession {
         this.game.applySnapshot(message.snapshot);
         this.players = message.snapshot.players || this.players;
       }
+    } else if (message.type === "state-refresh") {
+      if (!message.snapshot) {
+        this.pendingStateSync = false;
+        this.suppressBattleEffects = false;
+        this.onError?.("サーバーから最新のゲーム状態を受け取れませんでした。");
+        return;
+      }
+      this.game.applySnapshot(message.snapshot);
+      this.players = message.snapshot.players || this.players;
+      this.pendingStateSync = false;
+      this.suppressBattleEffects = false;
     } else if (message.type === "battle-select") {
       this.game.selectedTerritoryId = message.source?.id ?? null;
       this.game.cpuBattleTargetTerritoryId = message.target?.id ?? null;
       this.game.notifyStateChange();
     } else if (message.type === "battle-start") {
-      this.onBattleStart?.(message);
+      if (!this.suppressBattleEffects) this.onBattleStart?.(message);
     } else if (message.type === "battle-end") {
-      this.onBattleEnd?.(message);
+      if (!this.suppressBattleEffects) this.onBattleEnd?.(message);
     } else if (message.type === "game-ended") {
       if (!message.snapshot) {
         this.onError?.("サーバーから試合終了状態を受け取れませんでした。");
@@ -267,6 +282,10 @@ export class OnlineGameSession {
     } else if (message.type === "session-ended") {
       this.finish(message.reason || "オンラインセッションが終了しました。");
     } else if (message.type === "error") {
+      if (this.pendingStateSync) {
+        this.pendingStateSync = false;
+        this.suppressBattleEffects = false;
+      }
       let errorMessage = message.message || "サーバー要求に失敗しました。";
       if (message.message === "未対応のメッセージです。") {
         if (this.pendingEndGame) {
@@ -311,6 +330,28 @@ export class OnlineGameSession {
       action: "territory-click",
       territoryId,
     });
+  }
+
+  suspendBattleEffects() {
+    this.suppressBattleEffects = true;
+  }
+
+  requestStateSync() {
+    if (
+      this.ended ||
+      !this.gameStarted ||
+      !["host", "player", "spectator"].includes(this.role)
+    ) {
+      return false;
+    }
+    this.pendingStateSync = true;
+    this.suppressBattleEffects = true;
+    const sent = this.send({ type: "sync-state" });
+    if (!sent) {
+      this.pendingStateSync = false;
+      this.suppressBattleEffects = false;
+    }
+    return sent;
   }
 
   requestEndTurn() {

@@ -381,6 +381,17 @@ export class GameRoom extends DurableObject<Env> {
       }
 
       const actor = attachment.actor!;
+      if (payload.type === "sync-state") {
+        if (!state.started || !state.snapshot) {
+          throw new HttpError("ゲーム状態を取得できません。", 409);
+        }
+        this.send(socket, {
+          type: "state-refresh",
+          snapshot: state.snapshot,
+        });
+        return;
+      }
+
       if (payload.type === "leave") {
         if (!attachment.actorKey) {
           throw new HttpError("セッション情報がありません。", 401);
@@ -588,6 +599,26 @@ export class GameRoom extends DurableObject<Env> {
       return;
     }
     delete state.actors[actorKey];
+
+    if (actor.role === "player" && state.started && !state.finished) {
+      if (this.game) {
+        this.game.phase = "gameover";
+      } else if (state.snapshot) {
+        state.snapshot = { ...state.snapshot, phase: "gameover" };
+      }
+      state.finished = true;
+      await this.saveState();
+      await this.updateDirectory();
+      this.broadcast({
+        type: "game-ended",
+        snapshot: state.snapshot,
+      });
+      socket.close(
+        1000,
+        "プレイヤーが退出したためオンライン試合が終了しました。",
+      );
+      return;
+    }
 
     const remainingPlayers = Object.values(state.actors).filter(
       (currentActor) => currentActor.role === "player",
