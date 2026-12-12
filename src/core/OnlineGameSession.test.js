@@ -7,6 +7,7 @@ describe("OnlineGameSession game termination", () => {
   let session;
 
   beforeEach(() => {
+    sessionStorage.clear();
     game = { applySnapshot: vi.fn() };
     session = new OnlineGameSession(game);
     session.ended = false;
@@ -70,6 +71,27 @@ describe("OnlineGameSession game start", () => {
 
     session.beginGame({ phase: "playing" }, true);
     expect(onGameStart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("OnlineGameSession resume", () => {
+  it("restores the room token from tab storage after a page reload", async () => {
+    const firstSession = new OnlineGameSession({ applySnapshot: vi.fn() });
+    firstSession.roomId = "123456";
+    firstSession.token = "session-token";
+    firstSession.role = "host";
+    firstSession.localPlayerId = 0;
+    firstSession.storeSession();
+
+    const resumedSession = new OnlineGameSession({ applySnapshot: vi.fn() });
+    const connectSocket = vi.fn().mockResolvedValue(undefined);
+    resumedSession.connectSocket = connectSocket;
+
+    await expect(resumedSession.resumeSession("123456")).resolves.toBe(true);
+    expect(connectSocket).toHaveBeenCalledOnce();
+    expect(resumedSession.token).toBe("session-token");
+    expect(resumedSession.role).toBe("host");
+    expect(resumedSession.localPlayerId).toBe(0);
   });
 });
 

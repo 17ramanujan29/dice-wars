@@ -13,6 +13,10 @@ export class Renderer {
     }
 
     start() {
+        if (this.isRunning) {
+            this.resize();
+            return;
+        }
         this.isRunning = true;
         this.resize();
         window.addEventListener('resize', () => this.resize());

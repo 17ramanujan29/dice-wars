@@ -8,6 +8,9 @@ export class UIManager {
     this.endTurnBtn = document.getElementById("end-turn-btn");
     this.inGameSettingsBtn = document.getElementById("in-game-settings-btn");
     this.quitGameBtn = document.getElementById("quit-game-btn");
+    this.quitConfirmationTitleEl = document.getElementById(
+      "quit-confirmation-title",
+    );
     this.startScreenEl = document.getElementById("start-screen");
     this.battleModalEl = document.getElementById("battle-modal");
     this.settingsModalEl = document.getElementById("settings-modal");
@@ -488,7 +491,11 @@ export class UIManager {
     this.endTurnBtn.classList.remove("hidden");
     this.endTurnBtn.style.display = spectator ? "none" : "block";
     this.quitGameBtn.classList.remove("hidden");
-    this.inGameSettingsBtn.classList.toggle("hidden", spectator);
+    this.quitGameBtn.textContent = spectator ? "ゲーム退出" : "ゲーム終了";
+    this.quitConfirmationTitleEl.textContent = spectator
+      ? "ゲームから退出しますか？"
+      : "ゲームを終了しますか？";
+    this.inGameSettingsBtn.classList.remove("hidden");
   }
 
   resetToStartScreen() {

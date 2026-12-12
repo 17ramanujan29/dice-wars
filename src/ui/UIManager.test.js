@@ -65,6 +65,46 @@ describe("UIManager game result screen", () => {
   });
 });
 
+describe("UIManager in-game controls", () => {
+  beforeEach(() => {
+    document.body.innerHTML = `
+      <div id="start-screen"></div>
+      <div id="game-result-screen" class="hidden"></div>
+      <div id="settings-modal" class="hidden"></div>
+      <button id="end-turn-btn" class="hidden"></button>
+      <button id="in-game-settings-btn" class="hidden"></button>
+      <button id="quit-game-btn" class="hidden"></button>
+      <h3 id="quit-confirmation-title"></h3>
+    `;
+  });
+
+  it("shows rules and offers leaving instead of ending for spectators", () => {
+    const ui = new UIManager();
+
+    ui.showInGameUI({ spectator: true });
+
+    expect(document.getElementById("in-game-settings-btn").classList.contains("hidden")).toBe(
+      false,
+    );
+    expect(document.getElementById("end-turn-btn").style.display).toBe("none");
+    expect(document.getElementById("quit-game-btn").textContent).toBe("ゲーム退出");
+    expect(document.getElementById("quit-confirmation-title").textContent).toBe(
+      "ゲームから退出しますか？",
+    );
+  });
+
+  it("keeps end-game wording for players", () => {
+    const ui = new UIManager();
+
+    ui.showInGameUI();
+
+    expect(document.getElementById("quit-game-btn").textContent).toBe("ゲーム終了");
+    expect(document.getElementById("quit-confirmation-title").textContent).toBe(
+      "ゲームを終了しますか？",
+    );
+  });
+});
+
 describe("UIManager safe text rendering", () => {
   beforeEach(() => {
     document.body.innerHTML = `

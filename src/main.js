@@ -6,7 +6,27 @@ import { UIManager } from "./ui/UIManager.js";
 import { InputHandler } from "./input/InputHandler.js";
 import { CpuTurnController } from "./app/CpuTurnController.js";
 import { showBattleStart, showBattleEnd } from "./app/BattlePresentation.js";
+import {
+  onlineGamePath,
+  onlineLobbyPath,
+  parseRoute,
+  ROUTE_PATHS,
+  spectatorGamePath,
+} from "./app/Route.js";
 import { CONFIG } from "./config/index.js";
+
+const LOCAL_GAME_STORAGE_KEY = "dice_wars_local_game";
+const fallbackRoute = new URLSearchParams(window.location.search).get("__route");
+if (fallbackRoute) {
+  const restoredUrl = new URL(fallbackRoute, window.location.origin);
+  if (restoredUrl.origin === window.location.origin) {
+    window.history.replaceState(
+      null,
+      "",
+      `${restoredUrl.pathname}${restoredUrl.search}${restoredUrl.hash}`,
+    );
+  }
+}
 
 // ゲームインスタンスの初期化
 const canvas = document.getElementById("gameCanvas");
@@ -23,6 +43,23 @@ const cpuTurnController = new CpuTurnController(game, {
 // ゲームモードの状態管理
 let currentMode = "local";
 let spectatorRefreshTimer = null;
+
+function navigateTo(path, { replace = false } = {}) {
+  if (window.location.pathname === path) return;
+  const method = replace ? "replaceState" : "pushState";
+  window.history[method](null, "", path);
+}
+
+function saveLocalGame(state) {
+  if (currentMode !== "local" || state.phase === "start") return;
+  const snapshot = game.createSnapshot();
+  if (snapshot.phase === "battling") {
+    snapshot.phase = "playing";
+    snapshot.selectedTerritoryId = null;
+    snapshot.cpuBattleTargetTerritoryId = null;
+  }
+  sessionStorage.setItem(LOCAL_GAME_STORAGE_KEY, JSON.stringify(snapshot));
+}
 
 /**
  * 現在のルール設定を読み取る
@@ -67,13 +104,15 @@ function saveGameResult(status) {
 /**
  * スタート画面に戻る
  */
-function returnToStartScreen() {
+function returnToStartScreen({ updateRoute = true } = {}) {
+  if (updateRoute) navigateTo(ROUTE_PATHS.home, { replace: true });
   window.clearInterval(spectatorRefreshTimer);
   spectatorRefreshTimer = null;
   cpuTurnController.cancel();
   if (currentMode === "online" || currentMode === "spectator")
     onlineSession.end("オンラインセッションを終了しました。");
   currentMode = "local";
+  sessionStorage.removeItem(LOCAL_GAME_STORAGE_KEY);
   game.phase = "start";
   game.selectedTerritoryId = null;
   renderer.clear();
@@ -96,6 +135,7 @@ function startLocalGame(playerCount, cpuCount = 0) {
     cpuProfile: "standard",
   }));
   game.startGame(playerCount, readRules(), playerNames, playerTypes);
+  navigateTo(ROUTE_PATHS.localGame);
   cpuTurnController.prime(game);
   cpuTurnController.pause();
   ui.showInGameUI();
@@ -110,6 +150,12 @@ function startLocalGame(playerCount, cpuCount = 0) {
 function startOnlineGame(gameSnapshotOwner, snapshot, showStartEffect = true) {
   currentMode =
     onlineSession.role === "spectator" ? "spectator" : "online";
+  navigateTo(
+    currentMode === "spectator"
+      ? spectatorGamePath(onlineSession.roomId)
+      : onlineGamePath(onlineSession.roomId),
+    { replace: !showStartEffect },
+  );
   ui.showInGameUI({ spectator: currentMode === "spectator" });
 
   if (currentMode === "spectator") {
@@ -131,6 +177,7 @@ function startOnlineGame(gameSnapshotOwner, snapshot, showStartEffect = true) {
  * ゲームの状態変化ハンドラ
  */
 game.onStateChange = (state) => {
+  saveLocalGame(state);
   const canEndTurn =
     (currentMode === "local" &&
       !state.players[state.currentPlayerIndex]?.isAI) ||
@@ -165,7 +212,10 @@ game.onBattleEnd = (attackerScore, defenderScore, resultType) => {
 /**
  * オンラインセッションのイベントハンドラ
  */
-onlineSession.onLobbyChange = (lobby) => ui.showOnlineLobby(lobby);
+onlineSession.onLobbyChange = (lobby) => {
+  navigateTo(onlineLobbyPath(lobby.roomId));
+  ui.showOnlineLobby(lobby);
+};
 onlineSession.onGameStart = startOnlineGame;
 
 /** オンライン戦闘開始ハンドラ */
@@ -198,6 +248,8 @@ onlineSession.onError = (message) => {
  * オンラインセッション終了ハンドラ
  */
 onlineSession.onSessionEnd = (reason) => {
+  navigateTo(ROUTE_PATHS.home, { replace: true });
+  currentMode = "local";
   game.phase = "start";
   renderer.clear();
   ui.resetToStartScreen();
@@ -212,10 +264,16 @@ function setupEventListeners() {
   // モード選択
   document
     .getElementById("local-mode-btn")
-    .addEventListener("click", () => ui.showLocalSetup());
+    .addEventListener("click", () => {
+      navigateTo(ROUTE_PATHS.localSetup);
+      ui.showLocalSetup();
+    });
   document
     .getElementById("online-mode-btn")
-    .addEventListener("click", () => ui.showOnlineSetup());
+    .addEventListener("click", () => {
+      navigateTo(ROUTE_PATHS.onlineSetup);
+      ui.showOnlineSetup();
+    });
   document
     .getElementById("spectator-mode-btn")
     .addEventListener("click", showSpectatorRoomList);
@@ -223,8 +281,10 @@ function setupEventListeners() {
     .querySelectorAll(".back-to-mode")
     .forEach((button) =>
       button.addEventListener("click", () => {
+        navigateTo(ROUTE_PATHS.home);
         window.clearInterval(spectatorRefreshTimer);
         spectatorRefreshTimer = null;
+        currentMode = "local";
         ui.showStartMode();
       }),
     );
@@ -561,6 +621,7 @@ async function refreshSpectatorRooms() {
 }
 
 function showSpectatorRoomList() {
+  navigateTo(ROUTE_PATHS.spectatorRooms);
   currentMode = "spectator";
   ui.showSpectatorRooms([]);
   refreshSpectatorRooms();
@@ -568,10 +629,147 @@ function showSpectatorRoomList() {
   spectatorRefreshTimer = window.setInterval(refreshSpectatorRooms, 10000);
 }
 
+function restoreLocalGame() {
+  const savedSnapshot = sessionStorage.getItem(LOCAL_GAME_STORAGE_KEY);
+  if (!savedSnapshot) return false;
+
+  let snapshot;
+  try {
+    snapshot = JSON.parse(savedSnapshot);
+  } catch {
+    sessionStorage.removeItem(LOCAL_GAME_STORAGE_KEY);
+    return false;
+  }
+
+  if (!Array.isArray(snapshot.players) || !Array.isArray(snapshot.territories)) {
+    sessionStorage.removeItem(LOCAL_GAME_STORAGE_KEY);
+    return false;
+  }
+
+  currentMode = "local";
+  cpuTurnController.pause();
+  ui.showInGameUI();
+  ui.setSelfPlayer({ name: "ローカル対戦", color: "#f1c40f" });
+  game.applySnapshot(snapshot);
+  renderer.start();
+  cpuTurnController.prime(game);
+  if (game.phase === "playing") cpuTurnController.resume(game);
+  return true;
+}
+
+function showExistingOnlineSession() {
+  if (onlineSession.gameStarted) {
+    startOnlineGame(game, game.createSnapshot(), false);
+    game.notifyStateChange();
+    return;
+  }
+  currentMode = "online";
+  navigateTo(onlineLobbyPath(onlineSession.roomId), { replace: true });
+  ui.showOnlineLobby({
+    roomId: onlineSession.roomId,
+    role: onlineSession.role,
+    players: onlineSession.players,
+    rules: onlineSession.rules,
+  });
+}
+
+async function restoreOnlineSession(roomId) {
+  if (
+    !onlineSession.ended &&
+    onlineSession.roomId === roomId &&
+    onlineSession.socket?.readyState === WebSocket.OPEN
+  ) {
+    showExistingOnlineSession();
+    return;
+  }
+
+  if (!(await onlineSession.resumeSession(roomId))) {
+    throw new Error("復帰できるオンラインセッションがありません。");
+  }
+}
+
+function showOnlineResumeError(error) {
+  returnToStartScreen();
+  navigateTo(ROUTE_PATHS.onlineSetup, { replace: true });
+  ui.showOnlineSetup();
+  ui.showOnlineError(
+    error instanceof Error ? error.message : "対戦に復帰できませんでした。",
+  );
+}
+
+async function restoreApplicationRoute() {
+  const route = parseRoute(window.location.pathname);
+  if (!route) {
+    returnToStartScreen();
+    return;
+  }
+
+  const isOnlineRoute = [
+    "onlineLobby",
+    "onlineGame",
+    "spectatorGame",
+  ].includes(route.screen);
+  const sameOnlineSession =
+    isOnlineRoute &&
+    !onlineSession.ended &&
+    onlineSession.roomId === route.roomId;
+  const activeOnlineSession =
+    !onlineSession.ended &&
+    (currentMode === "online" || currentMode === "spectator");
+  const activeOnlineGame =
+    game.phase !== "start" &&
+    (currentMode === "online" || currentMode === "spectator");
+  const activeLocalGame = currentMode === "local" && game.phase !== "start";
+  if (
+    ((activeOnlineSession || activeOnlineGame) && !sameOnlineSession) ||
+    (activeLocalGame && route.screen !== "localGame")
+  ) {
+    returnToStartScreen({ updateRoute: false });
+  }
+
+  if (route.screen === "home") {
+    returnToStartScreen();
+  } else if (route.screen === "localSetup") {
+    currentMode = "local";
+    ui.showLocalSetup();
+  } else if (route.screen === "localGame") {
+    if (!restoreLocalGame()) {
+      navigateTo(ROUTE_PATHS.localSetup, { replace: true });
+      ui.showLocalSetup();
+    }
+  } else if (route.screen === "onlineSetup") {
+    currentMode = "local";
+    ui.showOnlineSetup();
+  } else if (route.screen === "spectatorRooms") {
+    showSpectatorRoomList();
+  } else if (isOnlineRoute) {
+    try {
+      await restoreOnlineSession(route.roomId);
+    } catch (error) {
+      showOnlineResumeError(error);
+    }
+  }
+}
+
 // イベントリスナーの設定
 setupEventListeners();
 setupRuleSync();
 setupTerritoryClickHandler();
+
+window.addEventListener("beforeunload", (event) => {
+  if (
+    currentMode !== "online" ||
+    !onlineSession.gameStarted ||
+    onlineSession.ended ||
+    game.phase === "start" ||
+    game.phase === "gameover"
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+  event.returnValue = "試合から退出する可能性があります。よろしいですか？";
+});
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
@@ -590,4 +788,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // 初期表示
-ui.showStartMode();
+window.addEventListener("popstate", () => {
+  void restoreApplicationRoute();
+});
+void restoreApplicationRoute();

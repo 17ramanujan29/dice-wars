@@ -12,6 +12,7 @@ export { RoomDirectory };
 
 const DIRECTORY_ID = "active-rooms";
 const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
+const DISCONNECT_GRACE_MS = 30_000;
 const CPU_ACTION_DELAY_MS = 350;
 const CPU_TURN_CHANGE_DELAY_MS = UI_CONFIG.turnChangeDisplayMs;
 const CPU_ATTACK_DELAY_MS = UI_CONFIG.battleResultDisplayMs + 500;
@@ -36,6 +37,7 @@ type RoomState = {
   cpuStepAt?: number;
   cpuPaused?: boolean;
   cpuPendingBattle?: { sourceId: number; targetId: number };
+  disconnectedActors?: Record<string, number>;
   actors: Record<string, Actor>;
   snapshot: ReturnType<GameController["createSnapshot"]> | null;
 };
@@ -205,6 +207,7 @@ export class GameRoom extends DurableObject<Env> {
     const state = await this.ctx.storage.get<RoomState>("room-state");
     if (!state) throw new HttpError("ルームが見つかりません。", 404);
     this.roomState = state;
+    state.disconnectedActors ||= {};
     if (state.snapshot) {
       this.game = new GameController({ resolveBattlesImmediately: true });
       this.game.applySnapshot(state.snapshot);
@@ -225,6 +228,7 @@ export class GameRoom extends DurableObject<Env> {
       Math.min(
         this.roomState.lastActivity + ROOM_TTL_MS,
         this.roomState.cpuStepAt ?? Number.POSITIVE_INFINITY,
+        ...Object.values(this.roomState.disconnectedActors ?? {}),
       ),
     );
   }
@@ -268,6 +272,7 @@ export class GameRoom extends DurableObject<Env> {
       rules: {},
       started: false,
       finished: false,
+      disconnectedActors: {},
       actors: { [await hashToken(token)]: { role: "player", playerId: 0 } },
       snapshot: null,
     };
@@ -366,6 +371,10 @@ export class GameRoom extends DurableObject<Env> {
         const actorKey = await hashToken(payload.token);
         const actor = state.actors[actorKey];
         if (!actor) throw new HttpError("認証に失敗しました。", 401);
+        if (state.disconnectedActors?.[actorKey] !== undefined) {
+          delete state.disconnectedActors[actorKey];
+          await this.saveState();
+        }
         socket.serializeAttachment({ authenticated: true, actor, actorKey });
         this.send(socket, {
           type: "session",
@@ -377,6 +386,12 @@ export class GameRoom extends DurableObject<Env> {
           gameStarted: state.started,
           snapshot: state.snapshot,
         });
+        if (state.finished && state.snapshot) {
+          this.send(socket, {
+            type: "game-ended",
+            snapshot: state.snapshot,
+          });
+        }
         return;
       }
 
@@ -578,7 +593,10 @@ export class GameRoom extends DurableObject<Env> {
       actorKey?: string;
     };
     if (attachment.actorKey) {
-      void this.leaveRoom(socket, attachment.actorKey);
+      if (this.hasAuthenticatedConnection(attachment.actorKey, socket)) return;
+      void this.scheduleActorDisconnect(attachment.actorKey).catch((error) => {
+        console.error("Failed to schedule disconnected player cleanup", error);
+      });
       return;
     }
     try {
@@ -588,18 +606,57 @@ export class GameRoom extends DurableObject<Env> {
     }
   }
 
+  private async scheduleActorDisconnect(actorKey: string): Promise<void> {
+    const state = await this.loadState();
+    if (
+      !state.actors[actorKey] ||
+      this.hasAuthenticatedConnection(actorKey)
+    ) {
+      return;
+    }
+    state.disconnectedActors ??= {};
+    state.disconnectedActors[actorKey] = Date.now() + DISCONNECT_GRACE_MS;
+    await this.saveState();
+  }
+
+  private hasAuthenticatedConnection(
+    actorKey: string,
+    excludedSocket?: WebSocket,
+  ): boolean {
+    return this.ctx.getWebSockets().some((currentSocket) => {
+      if (
+        currentSocket === excludedSocket ||
+        currentSocket.readyState !== WebSocket.OPEN
+      ) {
+        return false;
+      }
+      const attachment = (currentSocket.deserializeAttachment() || {}) as {
+        actorKey?: string;
+        authenticated?: boolean;
+      };
+      return attachment.authenticated && attachment.actorKey === actorKey;
+    });
+  }
+
   private async leaveRoom(
-    socket: WebSocket,
+    socket: WebSocket | null,
     actorKey: string,
   ): Promise<void> {
     const state = await this.loadState();
+    const hadDisconnectDeadline =
+      state.disconnectedActors?.[actorKey] !== undefined;
+    delete state.disconnectedActors?.[actorKey];
     const actor = state.actors[actorKey];
     if (!actor) {
-      socket.close(1000, "ルームから退出しました。");
+      if (hadDisconnectDeadline) await this.saveState();
+      socket?.close(1000, "ルームから退出しました。");
       return;
     }
     delete state.actors[actorKey];
 
+    const remainingPlayers = Object.values(state.actors).filter(
+      (currentActor) => currentActor.role === "player",
+    );
     if (actor.role === "player" && state.started && !state.finished) {
       if (this.game) {
         this.game.phase = "gameover";
@@ -613,28 +670,27 @@ export class GameRoom extends DurableObject<Env> {
         type: "game-ended",
         snapshot: state.snapshot,
       });
-      socket.close(
+      socket?.close(
         1000,
         "プレイヤーが退出したためオンライン試合が終了しました。",
       );
+      if (remainingPlayers.length === 0) {
+        await this.removeRoom(
+          state,
+          "対戦に参加しているプレイヤーが退出したためルームを終了しました。",
+        );
+      }
       return;
     }
 
-    const remainingPlayers = Object.values(state.actors).filter(
-      (currentActor) => currentActor.role === "player",
-    );
     if (remainingPlayers.length === 0) {
       state.finished = true;
       if (this.game) this.game.phase = "gameover";
       await this.saveState();
-      await this.directory.removeRoom(state.roomId);
-      await this.ctx.storage.deleteAll();
-      for (const currentSocket of this.ctx.getWebSockets()) {
-        currentSocket.serializeAttachment({ authenticated: false });
-        currentSocket.close(1000, "対戦に参加しているプレイヤーが退出したためルームを終了しました。");
-      }
-      this.roomState = null;
-      this.game = null;
+      await this.removeRoom(
+        state,
+        "対戦に参加しているプレイヤーが退出したためルームを終了しました。",
+      );
       return;
     }
 
@@ -678,9 +734,20 @@ export class GameRoom extends DurableObject<Env> {
     await this.saveState();
     await this.updateDirectory();
     if (actor.role === "player" && !state.started) {
-      this.broadcastLobbyState(socket);
+      this.broadcastLobbyState(socket ?? undefined);
     }
-    socket.close(1000, "ルームから退出しました。");
+    socket?.close(1000, "ルームから退出しました。");
+  }
+
+  private async removeRoom(state: RoomState, reason: string): Promise<void> {
+    await this.directory.removeRoom(state.roomId);
+    await this.ctx.storage.deleteAll();
+    for (const currentSocket of this.ctx.getWebSockets()) {
+      currentSocket.serializeAttachment({ authenticated: false });
+      currentSocket.close(1000, reason);
+    }
+    this.roomState = null;
+    this.game = null;
   }
 
   webSocketError(socket: WebSocket, error: unknown): void {
@@ -694,27 +761,39 @@ export class GameRoom extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const state = await this.loadState();
-    if (Date.now() - state.lastActivity < ROOM_TTL_MS) {
-      if (state.cpuStepAt && state.cpuStepAt <= Date.now()) {
-        delete state.cpuStepAt;
+    const now = Date.now();
+    const expiredActors = Object.entries(state.disconnectedActors ?? {})
+      .filter(([, deadline]) => deadline <= now)
+      .map(([actorKey]) => actorKey);
+    for (const actorKey of expiredActors) {
+      await this.leaveRoom(null, actorKey);
+      if (!this.roomState) return;
+    }
+
+    const currentState = this.roomState;
+    if (currentState && Date.now() - currentState.lastActivity < ROOM_TTL_MS) {
+      if (currentState.cpuStepAt && currentState.cpuStepAt <= Date.now()) {
+        delete currentState.cpuStepAt;
         this.runCpuStep();
         await this.saveState();
         await this.updateDirectory();
         this.broadcast({
           type: "state-sync",
-          snapshot: state.snapshot,
+          snapshot: currentState.snapshot,
         });
         return;
       }
       await this.ctx.storage.setAlarm(
         Math.min(
-          state.lastActivity + ROOM_TTL_MS,
-          state.cpuStepAt ?? Number.POSITIVE_INFINITY,
+          currentState.lastActivity + ROOM_TTL_MS,
+          currentState.cpuStepAt ?? Number.POSITIVE_INFINITY,
+          ...Object.values(currentState.disconnectedActors ?? {}),
         ),
       );
       return;
     }
-    await this.directory.removeRoom(state.roomId);
+    if (!currentState) return;
+    await this.directory.removeRoom(currentState.roomId);
     await this.ctx.storage.deleteAll();
     this.roomState = null;
     this.game = null;

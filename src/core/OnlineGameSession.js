@@ -1,3 +1,5 @@
+const SESSION_STORAGE_PREFIX = "dice_wars_online_session:";
+
 function resolveServerUrl() {
   const configuredUrl = import.meta.env.VITE_GAME_SERVER_URL?.trim();
   if (configuredUrl) return configuredUrl.replace(/\/+$/, "");
@@ -83,18 +85,72 @@ export class OnlineGameSession {
     this.players = result.players || [];
     this.rules = {};
     this.reconnectAttempts = 0;
+    this.storeSession();
 
     try {
       await this.connectSocket();
     } catch (error) {
       this.ended = true;
       this.token = "";
+      this.clearStoredSession(this.roomId);
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
       this.socket?.close();
       this.socket = null;
       throw error;
     }
+  }
+
+  async resumeSession(roomId) {
+    const stored = sessionStorage.getItem(this.getSessionStorageKey(roomId));
+    if (!stored) return false;
+
+    let session;
+    try {
+      session = JSON.parse(stored);
+    } catch {
+      this.clearStoredSession(roomId);
+      throw new Error("保存されたオンラインセッション情報を読み取れません。");
+    }
+    if (
+      session.roomId !== roomId ||
+      typeof session.token !== "string" ||
+      !session.token
+    ) {
+      this.clearStoredSession(roomId);
+      return false;
+    }
+
+    await this.startSession(
+      {
+        roomId: session.roomId,
+        token: session.token,
+        playerId: session.playerId,
+      },
+      session.role || "player",
+    );
+    return true;
+  }
+
+  getSessionStorageKey(roomId = this.roomId) {
+    return `${SESSION_STORAGE_PREFIX}${roomId}`;
+  }
+
+  storeSession() {
+    if (!this.roomId || !this.token) return;
+    sessionStorage.setItem(
+      this.getSessionStorageKey(),
+      JSON.stringify({
+        roomId: this.roomId,
+        token: this.token,
+        role: this.role,
+        playerId: this.localPlayerId,
+      }),
+    );
+  }
+
+  clearStoredSession(roomId = this.roomId) {
+    if (roomId) sessionStorage.removeItem(this.getSessionStorageKey(roomId));
   }
 
   async request(path, { method = "GET", body } = {}) {
@@ -215,6 +271,7 @@ export class OnlineGameSession {
       this.roomId = message.roomId;
       this.players = message.players || [];
       this.rules = message.rules || {};
+      this.storeSession();
       if (message.gameStarted && message.snapshot) {
         this.pendingStateSync = false;
         this.suppressBattleEffects = false;
@@ -406,6 +463,7 @@ export class OnlineGameSession {
     this.reconnectTimer = null;
     this.socket?.close();
     this.socket = null;
+    this.clearStoredSession();
     this.token = "";
     if (notify) this.onSessionEnd?.(reason);
   }
